@@ -282,12 +282,20 @@ function pausePlayback(){
 }
 $('playback-speed').onchange=()=>{lastPlaybackTime=performance.now()};
 function formatTime(seconds){const n=Math.floor(seconds);return `${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`}
+const maxPlaybackFrameMs=50;
+function waitingForPlaybackStock(){return $('show-simulation').checked&&(stockRequest||stockWanted!==null)}
 function playbackTick(now){
  playbackFrame=null;
  if(!playing)return;
- playbackProgress=Math.min(100,playbackProgress+Math.max(0,now-lastPlaybackTime)/1000/Math.max(path?.seconds||0,0.001)*100*Number($('playback-speed').value));
- lastPlaybackTime=now;$('progress').value=playbackProgress;requestStockPreview();draw();
- if(playbackProgress===100)pausePlayback();
+ const elapsed=Math.max(0,Math.min(maxPlaybackFrameMs,now-lastPlaybackTime));
+ lastPlaybackTime=now;
+ // Keep the tool and stock together by waiting for each playback frame.
+ // Time spent waiting or blocked by rendering cannot accumulate into a jump.
+ if(!waitingForPlaybackStock()&&playbackProgress<100){
+  playbackProgress=Math.min(100,playbackProgress+elapsed/1000/Math.max(path.seconds,0.001)*100*Number($('playback-speed').value));
+  $('progress').value=playbackProgress;requestStockPreview();draw();
+ }
+ if(playbackProgress===100&&!waitingForPlaybackStock())pausePlayback();
  else playbackFrame=requestAnimationFrame(playbackTick);
 }
 $('play').onclick=()=>{

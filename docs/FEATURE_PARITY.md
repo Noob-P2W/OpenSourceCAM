@@ -105,7 +105,7 @@ Browser recognition now lives under the part in Project & operations; the right-
 
 The detailed survey recognizes bore entry chamfers, rounded transitions, tapered holes/pockets, islands and open pockets/ledges. Taper, island and open-pocket results are inspection candidates, not permission to flatten them with a simple rectangular pocket/drill path. Compatible bores can populate operation geometry before selecting the tool. Legacy stock planning still uses its conservative prismatic recognizer. Recognition remains bounded; arbitrary intersecting/freeform geometry is not classified exhaustively.
 
-Path lines can be hidden globally or per operation without hiding the moving cutter or changing generated paths. Camera navigation does not pause playback. When sampled stock is visible, the tool and displayed clock use the same processed snapshot time, so a delayed high-resolution stock calculation cannot leave the cutter ahead of the removed material. The tool HUD distinguishes cutting diameter from a larger shaft. Sampling error remains bounded by the preview cell size.
+Path lines can be hidden globally or per operation without hiding the moving cutter or changing generated paths. Camera navigation does not pause playback. When sampled stock is visible, the tool and displayed clock use the same processed snapshot time. Stock or rendering delays slow playback rather than skipping over motion, including rapid retracts and traverses. The tool HUD distinguishes cutting diameter from a larger shaft. Sampling error remains bounded by the preview cell size.
 
 Visibility buttons use eye icons with pressed state. Linked geometry fields show
 “Managed automatically” and their reference dimensions inside the box; empty cutting

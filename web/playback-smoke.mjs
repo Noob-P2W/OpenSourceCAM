@@ -7,7 +7,7 @@ try{
  for(const [width,height,software] of [[390,844,false],[768,1024,false],[1440,900,false],[390,844,true]]){
   const context=await browser.newContext({viewport:{width,height},hasTouch:true});
   if(software)await context.addInitScript(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl'?null:get.call(this,type,...args)}});
-  const page=await context.newPage(),errors=[];await page.addInitScript(()=>{const Original=Worker;window.Worker=class extends Original{constructor(...args){super(...args);this.addEventListener('message',({data})=>{if(data.value?.moves)window.testGeneratedPath=data.value})}postMessage(message,transfer){if(window.fastStock&&message.action==='stock-preview'){window.stockTicks=(window.stockTicks||0)+1;queueMicrotask(()=>this.onmessage({data:{id:message.id,value:{reset:true,epoch:message.epoch,resolution:message.resolution,patches:[],vertices:new Float32Array(),summary:{resolution:[message.resolution,message.resolution],cell_size:[1,1],progress:message.progress}}}}));return}super.postMessage(message,transfer)}}});page.on('pageerror',e=>errors.push(e.message));
+  const page=await context.newPage(),errors=[];await page.addInitScript(()=>{const Original=Worker;window.Worker=class extends Original{constructor(...args){super(...args);this.addEventListener('message',({data})=>{if(data.value?.moves)window.testGeneratedPath=data.value})}postMessage(message,transfer){if(window.fastStock&&message.action==='stock-preview'){window.stockTicks=(window.stockTicks||0)+1;const respond=()=>this.onmessage({data:{id:message.id,value:{reset:true,epoch:message.epoch,resolution:message.resolution,patches:[],vertices:new Float32Array(),summary:{resolution:[message.resolution,message.resolution],cell_size:[1,1],progress:message.progress}}}});if(window.stockDelay)setTimeout(respond,window.stockDelay);else queueMicrotask(respond);return}super.postMessage(message,transfer)}}});page.on('pageerror',e=>errors.push(e.message));
   await page.goto(process.env.PWA_URL||'http://127.0.0.1:8096');await ready(page);
   assert.equal(await page.locator('#play').isDisabled(),true,'Playback needs generated paths');assert.equal(await page.locator('#simulate').isDisabled(),true);assert.equal(await page.locator('#show-simulation').isDisabled(),true);assert.equal(await page.locator('#playback-detail').count(),0);
   await generate(page);await page.locator('.playback-dock > summary').click();
@@ -35,6 +35,30 @@ try{
   await page.locator('#home-button').click();const left=await progress();await page.clock.runFor(500);assert.equal(await progress(),left,'Leaving the workspace stops playback');await page.locator('#resume-workspace').click();
   await page.locator('#play').click();await editOperation(page);await page.getByLabel('depth · mm',{exact:true}).fill('4');await saveOperation(page);assert.equal(await page.locator('#play').isDisabled(),true);assert.equal(await page.locator('#show-simulation').isDisabled(),true);assert.equal(await page.locator('#play').getAttribute('aria-pressed'),'false');
   const edited=await progress();await page.clock.runFor(500);assert.equal(await progress(),edited,'Edits invalidate paths and stop their animation');await generate(page);assert.equal(await page.locator('#play').isEnabled(),true);assert.equal(await page.locator('#show-simulation').isEnabled(),true);
+  if(width===1440){
+   const {rapidStart,duration}=await page.evaluate(()=>{
+    const {moves,seconds}=window.testGeneratedPath;
+    if(!moves.slice(1).every((m,i)=>m.from.every((axis,j)=>Math.abs(axis-moves[i].to[j])<1e-8)))throw Error('Generated moves are discontinuous');
+    const rapid=moves.find((move,i)=>i>0&&move.rapid&&!moves[i-1].rapid&&move.end_seconds-move.start_seconds>.08);
+    return {rapidStart:rapid.start_seconds,duration:seconds};
+   });
+   await seek((rapidStart-.02)/duration*100);
+   await page.evaluate(()=>{window.fastStock=true;window.stockDelay=180});
+   await page.locator('#show-simulation').check();await page.clock.runFor(240);
+   await page.evaluate(()=>{
+    const canvas=document.getElementById('canvas');
+    window.renderedTimes=[Number(canvas.dataset.displayProgress)/100*window.testGeneratedPath.seconds];
+    window.frameObserver=new MutationObserver(()=>window.renderedTimes.push(Number(canvas.dataset.displayProgress)/100*window.testGeneratedPath.seconds));
+    window.frameObserver.observe(canvas,{attributes:true,attributeFilter:['data-display-progress']});
+   });
+   await page.locator('#play').click();await page.clock.runFor(1200);
+   if(await page.locator('#play').getAttribute('aria-pressed')==='true')await page.locator('#play').click();
+   const times=await page.evaluate(()=>{window.frameObserver.disconnect();window.stockDelay=0;return window.renderedTimes});
+   assert.ok(times[0]<rapidStart&&times.at(-1)>rapidStart,`Playback did not cross ${rapidStart}s from ${times[0]}s to ${times.at(-1)}s`);
+   const jump=Math.max(...times.slice(1).map((time,i)=>time-times[i]));
+   assert.ok(jump<=.05,'A slow stock update skipped ahead by '+jump+' seconds');
+   await page.locator('#show-simulation').uncheck();
+  }
   // A cheap engine must be allowed to deliver faster than the former 10 FPS cap.
   await page.evaluate(()=>{window.fastStock=true;window.stockTicks=0});await visibility(page,'show-simulation',true);await seek(10);await page.locator('#play').click();await page.clock.runFor(1000);assert.ok(await page.evaluate(()=>window.stockTicks)>15,'Fast stock updates must follow animation frames rather than a fixed 100 ms timer');await page.locator('#play').click();
   await page.locator('#play').click();await page.clock.runFor(100);await ribbon(page,'Actions','Stock simulation');await page.locator('#simulation-off-menu').click();await page.clock.runFor(32);
