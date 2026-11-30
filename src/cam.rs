@@ -108,6 +108,23 @@ struct EntryPlan {
     certified: bool,
 }
 
+fn facing_rows(width: f64, diameter: f64, stepover: f64) -> usize {
+    // Leave radial overhang on both edges without exceeding the configured stepover.
+    if width <= diameter * stepover.min(0.9) {
+        0
+    } else {
+        (width / (diameter * stepover)).ceil().max(1.) as usize
+    }
+}
+
+fn facing_row(width: f64, intervals: usize, row: usize) -> f64 {
+    if intervals == 0 {
+        width / 2.
+    } else {
+        width * row as f64 / intervals as f64
+    }
+}
+
 impl Builder {
     fn go(&mut self, to: Point3, motion: Motion) -> Result<(), String> {
         if self.path.moves.len() >= MAX_MOVES {
@@ -360,7 +377,7 @@ impl Builder {
         let outside = -radius - 0.5;
         let far = height + radius + 0.5;
         for row in 0..=rows {
-            let x = width * row as f64 / rows as f64;
+            let x = facing_row(width, rows, row);
             if fixtures
                 .top([x, outside], [x, far], &self.bodies)
                 .is_none_or(|h| h > z + 1e-8)
@@ -368,11 +385,12 @@ impl Builder {
                 return false;
             }
         }
-        [outside, far].into_iter().all(|y| {
-            fixtures
-                .top([0., y], [width, y], &self.bodies)
-                .is_some_and(|h| h <= z + 1e-8)
-        })
+        rows == 0
+            || [outside, far].into_iter().all(|y| {
+                fixtures
+                    .top([0., y], [width, y], &self.bodies)
+                    .is_some_and(|h| h <= z + 1e-8)
+            })
     }
     fn cut(&mut self, x: f64, y: f64, z: f64) -> Result<(), String> {
         self.go(Point3 { x, y, z }, Motion::Cut)
@@ -1257,7 +1275,13 @@ fn generate_inner(
             // G81/G83-equivalent expanded motions: XY only at clearance, then
             // rapid through verified air to R and feed to the drill-tip depth.
             let retract = op.settings.retract.unwrap_or(b.clearance);
-            b.retract()?;
+            b.go(
+                Point3 {
+                    z: b.clearance,
+                    ..b.position
+                },
+                Motion::Rapid,
+            )?;
             b.go(
                 Point3 {
                     x: op.x,
@@ -1345,9 +1369,8 @@ fn generate_inner(
                 }
                 let optimized_raster = b.optimize_links
                     && op.settings.raster == crate::operation::Raster::Bidirectional;
-                let candidate_rows = (project.stock.width / (tool.diameter * tool.step_over))
-                    .ceil()
-                    .max(1.0) as usize;
+                let candidate_rows =
+                    facing_rows(project.stock.width, tool.diameter, tool.step_over);
                 let along_y = optimized_raster
                     && project.stock.height > project.stock.width
                     && candidate_rows <= MAX_ROWS
@@ -1365,7 +1388,7 @@ fn generate_inner(
                 };
                 let outside = -r - 0.5;
                 let far = length + r + 0.5;
-                let rows = (width / (tool.diameter * tool.step_over)).ceil().max(1.) as usize;
+                let rows = facing_rows(width, tool.diameter, tool.step_over);
                 if rows > MAX_ROWS {
                     return Err("Facing exceeds 10,000 rows".into());
                 }
@@ -1389,7 +1412,7 @@ fn generate_inner(
                         } else {
                             ordinal
                         };
-                        let y = width * row as f64 / rows as f64;
+                        let y = facing_row(width, rows, row);
                         let (start, end) =
                             if op.settings.raster == crate::operation::Raster::NegativeX {
                                 (far, outside)

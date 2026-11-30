@@ -143,7 +143,7 @@ export class Viewport {
   for(const group of groups.values()){const strategy=this.scene?.operations?.[group.operation]?.strategy;const item=this.lines(group.points,operationRgb(strategy,this.controls.dark));item.operation=group.operation;item.rapid=group.rapid;item.strategy=strategy;item.moveEnds=Uint32Array.from(group.ends);this.pathBuffers.push(item);}
  }
  pathCount(item,completed){let lo=0,hi=item.moveEnds.length;while(lo<hi){const mid=(lo+hi)>>>1;if(item.moveEnds[mid]<=completed)lo=mid+1;else hi=mid;}return lo*2;}
- pathColor(item){return item.moveEnds?operationRgb(item.strategy,this.controls.hoveredOperation===item.operation?.55:this.controls.dark?.2:0):item.color;}
+ pathColor(item){return item.moveEnds||item.activePath?operationRgb(item.strategy,this.controls.hoveredOperation===item.operation?.55:this.controls.dark?.2:0):item.color;}
 
  draw(project,workspace,path,progress,simulation,highlight,wireframe,showStock,filter=null,toolForOperation=null){
   const canvas=this.canvas,w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h||this.lost)return;
@@ -186,6 +186,16 @@ export class Viewport {
   this.projectWorld=projectPoint;
   const jawOffset=item=>{if(!item.jawMotion)return [0,0,0];if(item.jawMotion.start===null)item.jawMotion.start=performance.now();const fraction=Math.max(0,1-(performance.now()-item.jawMotion.start)/450);if(fraction>0)this.requestDraw();return item.jawMotion.from.map(v=>v*fraction)};
   const visible=this.buffers.filter(item=>(!item.setupStock||showStock)&&(item!==this.stockLines||showStock)&&(item!==this.gridLines||this.controls.grid)&&(!this.axisBuffers.includes(item)||this.controls.axes)&&(!item.moveEnds||this.controls.paths!==false)&&(!item.rapid||this.controls.rapids)).sort((a,b)=>(a.lines?2:a.selection?1:0)-(b.lines?2:b.selection?1:0));
+  if(showCursor&&fraction>0&&fraction<1&&!move.tool_change&&this.controls.paths!==false&&(!move.rapid||this.controls.rapids)&&!this.controls.hiddenOperations?.has(move.operation)){
+   // Transform one reusable segment from the move start to the current tip.
+   const segment=this.activeSegment??=this.upload(Float32Array.of(0,0,0,0,0,0,1,0,0,0,0,0),[0,0,0],true,false);
+   segment.activePath=true;segment.operation=move.operation;segment.strategy=project.operations?.[move.operation]?.strategy;segment.rapid=move.rapid;
+   if(this.gl){
+    const delta=cursor.map((value,i)=>value-move.from[i]);
+    segment.matrix=[...delta,0,0,1,0,0,0,0,1,0,...move.from,1];
+   }else{segment.data.set(move.from,0);segment.data.set(cursor,6)}
+   visible.push(segment);
+  }
   const toolColor=item=>highlight?.diagnostic&&(!highlight.section||highlight.section===item.section)?[1,.11,.14]:item.color;
   if(this.gl){
    const items=visible.map(item=>{item.drawOffset=jawOffset(item);item.drawColor=(highlight?.component&&highlight.component.model===item.model&&(highlight.component.body===undefined||highlight.component.body===item.body)||highlight?.movingModel===item.model&&item.moving)?[1,.7,.28]:this.pathColor(item);item.wireframe=wireframe&&!item.lines;item.drawCount=item.moveEnds?this.pathCount(item,completed):item.count;return item});

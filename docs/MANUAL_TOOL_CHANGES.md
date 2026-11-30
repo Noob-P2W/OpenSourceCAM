@@ -18,7 +18,9 @@ its H register before its first positioning move.
 For subsequent changes the program retracts to clearance, stops spindle and coolant
 (M5/M9), raises to change Z and moves to change X/Y. Generic metric and Mach3 then
 select T and issue a mandatory **M0**, followed by G43 H for the replacement tool,
-restoration of metric/absolute/feed/work-offset modes, clearance and the validated cutting-path XY position. The operator
+restoration of metric/absolute/feed/work-offset modes, and travel at clearance to
+the next operation's entry XY. Where a leading positioning rapid can be replaced,
+the station return goes directly to its destination. The operator
 swaps the tool and resumes. M1 is not used: optional stops can be disabled.
 
 For LinuxCNC, enable the configured manual M6 handshake (`hal_manualtoolchange` or

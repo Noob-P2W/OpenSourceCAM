@@ -636,19 +636,16 @@ impl Grid {
                     self.operation = m.operation;
                     self.cut(from, to, tool, limit, cancel)?;
                     if let Some(c) = &mut self.certificate {
-                        c.cut(from, to, tool, self.errors[m.operation]);
+                        let dirty = &mut self.dirty;
+                        let conservative = self.conservative;
+                        c.cut_with(from, to, tool, self.errors[m.operation], |row| {
+                            if conservative {
+                                let end = (row + 2).min(dirty.len());
+                                dirty[row.saturating_sub(1)..end].fill(true);
+                            }
+                        });
                         if c.exhausted {
                             return Err("Conservative stock exhausted its calculation budget; increase budget or reduce detail".into());
-                        }
-                        if self.conservative {
-                            let y0 = ((from.y.min(to.y) - tool.radius) / self.dy).floor().max(0.)
-                                as usize;
-                            let y1 = (((from.y.max(to.y) + tool.radius) / self.dy).ceil().max(0.)
-                                as usize)
-                                .min(self.ny);
-                            for y in y0.saturating_sub(1)..(y1 + 1).min(self.ny) {
-                                self.dirty[y] = true;
-                            }
                         }
                     }
                 }

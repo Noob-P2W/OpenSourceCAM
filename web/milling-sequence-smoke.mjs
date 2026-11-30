@@ -26,10 +26,14 @@ try{
   const pixels=point=>{const [x,y]=v.projectWorld(point),data=new Uint8Array(5*5*4);v.gl.readPixels(Math.round(x)-2,c.height-Math.round(y)-2,5,5,v.gl.RGBA,v.gl.UNSIGNED_BYTE,data);return data};
   // Compare against the same view with its path hidden. Antialiasing blends
   // line and surface colors, so a visible line may have no fully green pixels.
-  const points=[[5,10,0],[10,10,0]],withPath=points.map(pixels);
+  const points=[[5,10,0],[10,10,0],[14,10,0]],withPath=points.map(pixels);
+  v.draw(p,[],path,50,null,null,false,false);
+  const partial=points.map(pixels);
   v.draw(p,[],null,100,null,null,false,false);
-  const [onFace,behindBoss]=points.map(pixels).map((without,i)=>without.reduce((n,channel,j)=>n+Number(Math.abs(channel-withPath[i][j])>8),0));
-  v.three.dispose();c.remove();return {onFace,behindBoss};
- });assert.ok(overlay.onFace>0,'Coplanar finishing cuts must remain visible');assert.equal(overlay.behindBoss,0,'Raised geometry must still occlude hidden cuts');
+  const without=points.map(pixels);
+  const delta=frames=>without.map((pixels,i)=>pixels.reduce((n,channel,j)=>n+Number(Math.abs(channel-frames[i][j])>8),0));
+  const [onFace,behindBoss]=delta(withPath),[elapsed,,ahead]=delta(partial);
+  v.three.dispose();c.remove();return {onFace,behindBoss,elapsed,ahead};
+ });assert.ok(overlay.onFace>0,'Coplanar finishing cuts must remain visible');assert.equal(overlay.behindBoss,0,'Raised geometry must still occlude hidden cuts');assert.ok(overlay.elapsed>0,'The active move must draw up to the cutter during playback');assert.equal(overlay.ahead,0,'The rest of the active move has not been cut yet');
  assert.deepEqual(errors,[]);console.log('PASS: same-tool finishing stays down, sampled rough/finish stock colors, configured tool-change travel and timed exchange in playback');
 }finally{await browser.close()}

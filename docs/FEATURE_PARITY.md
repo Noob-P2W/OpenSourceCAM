@@ -73,6 +73,9 @@ playback; rewinding immediately restores the uncut mesh. The detailed inspection
 command retains selectable resolution, target comparison and fixture reporting.
 The browser regression runs playback at normal frame intervals, checks visible
 movement within a segment and exercises the player on phone/tablet/desktop layouts.
+The active path line grows to the cutter tip using the same time as the stock
+snapshot. A face mill can cover the full blank width in one pass per depth level
+when its stepover and edge overhang allow it.
 
 Standard drilling and full-retract peck drilling share expanded G0/G1 paths across
 Generic, GRBL, Mach3 and LinuxCNC. Per-revolution library drilling feeds follow

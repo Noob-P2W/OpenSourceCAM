@@ -134,6 +134,109 @@ fn tool_changes_travel_to_station_wait_and_return_without_removing_stock() {
     );
 }
 #[test]
+fn wide_facing_updates_stock_during_its_pass_then_retracts_for_a_direct_change() {
+    let mut p = job();
+    let mut mill = LibraryTool::new(1, 1, ToolKind::FaceMill);
+    mill.geometry.insert("diameter".into(), 63.);
+    mill.center_cutting = false;
+    p.tool_library.tools[0] = mill;
+    for (i, tool) in p.tool_library.tools.iter_mut().enumerate() {
+        tool.post.length_offset = Some(i as u32 + 1);
+    }
+    let mut face = commands::operation_template(&p, Strategy::Facing);
+    face.depth = 1.;
+    face.settings.step_down = Some(1.);
+    face.settings.step_over_percent = Some(70.);
+    let mut drill = commands::operation_template(&p, Strategy::DrillOnce);
+    drill.tool_id = Some(2);
+    drill.x = 25.;
+    drill.y = 20.;
+    drill.depth = 3.;
+    p.operations = vec![face, drill];
+    let changer = &mut p.machine.as_mut().unwrap().tool_changer;
+    changer.mode = ChangeMode::Manual;
+    changer.manual_position = Some([10., 4., 20.]);
+    let preview = PlaybackPreview::new(&p).unwrap();
+    let path = &preview.path;
+    let facing: Vec<_> = path
+        .moves
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.operation == 0 && m.motion == Motion::Cut)
+        .collect();
+    let [(cut_index, cut)] = facing.as_slice() else {
+        panic!("Expected one full-width facing pass")
+    };
+    assert_eq!(cut.from.y, p.stock.height / 2.);
+    assert_eq!(cut.to.y, cut.from.y);
+    let lift = &path.moves[cut_index + 1];
+    assert_eq!(lift.from, cut.to);
+    assert_eq!((lift.to.x, lift.to.y), (cut.to.x, cut.to.y));
+    assert!(lift.motion == Motion::Rapid && lift.to.z >= p.travel_clearance());
+    let start = path.moves[..*cut_index]
+        .iter()
+        .map(|m| m.seconds())
+        .sum::<f64>();
+    let frame = |fraction| {
+        preview
+            .frame_mode(
+                &p,
+                (start + cut.seconds() * fraction) / path.estimated_seconds,
+                128,
+                1,
+                50_000_000,
+                true,
+            )
+            .unwrap()
+    };
+    let first = frame(0.35);
+    let later = frame(0.65);
+    let removed = |frame: &commands::StockFrame| {
+        frame.metadata["summary"]["removed_volume_mm3"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(removed(&first) > 0. && removed(&later) > removed(&first));
+    assert!(!later.vertices.is_empty());
+    let exchange = path
+        .moves
+        .iter()
+        .position(|m| matches!(m.motion, Motion::ToolChange { .. }))
+        .unwrap();
+    let change = &path.moves[exchange];
+    assert_eq!([change.to.x, change.to.y, change.to.z], [10., 4., 20.]);
+    let entry = &path.moves[exchange + 2];
+    assert_eq!(
+        [entry.from.x, entry.from.y, entry.from.z],
+        [10., 4., p.travel_clearance()]
+    );
+    assert_eq!(
+        [entry.to.x, entry.to.y, entry.to.z],
+        [25., 20., p.travel_clearance()]
+    );
+    assert!(path.moves.windows(2).all(|pair| pair[0].to == pair[1].from));
+    let before_exchange = path.moves[..exchange]
+        .iter()
+        .map(|m| m.seconds())
+        .sum::<f64>()
+        / path.estimated_seconds;
+    let sim = stock::simulate_mode(
+        &p,
+        path,
+        before_exchange,
+        128,
+        &AtomicBool::new(false),
+        50_000_000,
+        true,
+    )
+    .unwrap();
+    assert!(sim.heights.iter().all(|height| (*height + 1.).abs() < 1e-8));
+    let nc = post::gcode(&p).unwrap();
+    let (_, change_nc) = nc.split_once("\nT2\nM0\n").unwrap();
+    assert!(change_nc.contains("G43 H2\nG0 Z5.0000\nG0 X25.0000 Y20.0000\n"));
+}
+
+#[test]
 fn same_tool_does_not_insert_exchange_events() {
     let mut p = job();
     let a = rough(&p);

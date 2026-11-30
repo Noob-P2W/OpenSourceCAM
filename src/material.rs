@@ -64,6 +64,17 @@ impl RemainingStock {
         }
     }
     pub(crate) fn cut(&mut self, a: Point3, b: Point3, tool: Footprint, error: f64) {
+        self.cut_with(a, b, tool, error, |_| {});
+    }
+
+    pub(crate) fn cut_with(
+        &mut self,
+        a: Point3,
+        b: Point3,
+        tool: Footprint,
+        error: f64,
+        mut row_changed: impl FnMut(usize),
+    ) {
         if self.exhausted || tool.radius <= 0. {
             return;
         }
@@ -75,6 +86,7 @@ impl RemainingStock {
         let y0 = (((a.y.min(b.y) - radius) / self.dy - 0.5).ceil().max(0.) as usize).min(self.ny);
         let y1 = (((a.y.max(b.y) + radius) / self.dy - 0.5).floor() + 1.).max(0.) as usize;
         for y in y0..y1.min(self.ny) {
+            let mut changed = false;
             let cy = (y as f64 + 0.5) * self.dy;
             let Some([lo, hi]) = crate::stock::capsule_row(a, b, radius, cy) else {
                 continue;
@@ -96,8 +108,15 @@ impl RemainingStock {
                     tool,
                     diag,
                 ) {
-                    self.upper[id] = self.upper[id].min(h.max(self.bottom));
+                    let height = h.max(self.bottom);
+                    if height < self.upper[id] {
+                        self.upper[id] = height;
+                        changed = true;
+                    }
                 }
+            }
+            if changed {
+                row_changed(y);
             }
         }
     }

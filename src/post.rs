@@ -1,6 +1,6 @@
 use crate::process::Process;
 use crate::{
-    cam::{generate, Motion},
+    cam::{generate, Motion, Move, Point3},
     model::Project,
 };
 use serde::{Deserialize, Serialize};
@@ -264,6 +264,45 @@ fn manual_change(
     .unwrap();
     Ok(())
 }
+
+// The previous tool's XY is only the start of the next operation's positioning
+// rapid. After a station change, rejoin at the far end of that rapid instead.
+fn change_entry(moves: &[Move], index: usize, clearance: f64) -> (usize, Point3) {
+    let first = &moves[index];
+    for (i, movement) in moves.iter().enumerate().skip(index) {
+        if movement.operation != first.operation || movement.motion != Motion::Rapid {
+            break;
+        }
+        if movement.from.x == movement.to.x && movement.from.y == movement.to.y {
+            continue;
+        }
+        if (movement.to.z - movement.from.z).abs() < 1e-9
+            && movement.to.z <= clearance
+            && moves
+                .get(i + 1)
+                .is_some_and(|next| next.operation == first.operation)
+        {
+            return (i + 1, movement.to);
+        }
+        break;
+    }
+    (index, first.from)
+}
+
+fn change_route(start: Point3, entry: Point3, station: Point3, z: f64) -> [Point3; 6] {
+    [
+        start,
+        Point3 {
+            z: station.z,
+            ..start
+        },
+        station,
+        Point3 { z, ..station },
+        Point3 { z, ..entry },
+        entry,
+    ]
+}
+
 fn validate_manual_routes(project: &Project, path: &crate::cam::Toolpath) -> Result<(), String> {
     if !manual(project)
         && !project.machine.as_ref().is_some_and(|m| {
@@ -273,7 +312,6 @@ fn validate_manual_routes(project: &Project, path: &crate::cam::Toolpath) -> Res
     {
         return Ok(());
     }
-    use crate::cam::{Motion, Move, Point3};
     let machine = project
         .machine
         .as_ref()
@@ -299,31 +337,18 @@ fn validate_manual_routes(project: &Project, path: &crate::cam::Toolpath) -> Res
     };
     let mut last = None;
     let mut previous_index = None;
-    for movement in &path.moves {
+    for (index, movement) in path.moves.iter().enumerate() {
         let id = project
             .library_tool(Some(&project.operations[movement.operation]))?
             .map(|t| t.id);
         if id != last && previous_index.is_some() {
-            let start = Point3 {
-                x: movement.from.x,
-                y: movement.from.y,
-                z: project.travel_clearance(),
-            };
-            let high = Point3 {
-                z: position.z,
-                ..start
-            };
+            let clearance = project.travel_clearance();
+            let (_, entry) = change_entry(&path.moves, index, clearance);
+            let route = change_route(movement.from, entry, position, clearance);
             let old = previous_index.unwrap_or(movement.operation);
-            let low = Point3 {
-                z: project.travel_clearance(),
-                ..position
-            };
-            for (from, to, operation) in [
-                (start, high, old),
-                (high, position, old),
-                (position, low, movement.operation),
-                (low, start, movement.operation),
-            ] {
+            for (leg, pair) in route.windows(2).enumerate() {
+                let (from, to) = (pair[0], pair[1]);
+                let operation = if leg < 2 { old } else { movement.operation };
                 if from.distance(to) <= 1e-9 {
                     continue;
                 }
@@ -477,7 +502,7 @@ pub fn gcode(project: &Project) -> Result<String, String> {
     let mut current_tool = first_record.map(|t| t.id);
     let mut current_rpm = first_tool.spindle_rpm;
     let mut current_coolant = initial_coolant;
-    for (movement_index, movement) in path.moves.iter().enumerate() {
+    for (mut movement_index, mut movement) in path.moves.iter().enumerate() {
         if movement_index < skip_until {
             continue;
         }
@@ -489,10 +514,21 @@ pub fn gcode(project: &Project) -> Result<String, String> {
             let coolant = tool_coolant(project, op)?;
             let id = record.map(|t| t.id);
             if current_tool != id {
-                posted = crate::cam::Point3 {
-                    x: round(movement.from.x, 4),
-                    y: round(movement.from.y, 4),
-                    z: round(movement.from.z, 4),
+                let clearance = project.travel_clearance();
+                let entry = if project
+                    .machine
+                    .as_ref()
+                    .is_some_and(|m| m.tool_changer.manual_position.is_some())
+                {
+                    let (resume, entry) = change_entry(&path.moves, movement_index, clearance);
+                    if resume > movement_index {
+                        movement_index = resume;
+                        movement = &path.moves[resume];
+                        skip_until = resume + 1;
+                    }
+                    entry
+                } else {
+                    movement.from
                 };
                 let record = record.ok_or("Missing operation tool")?;
                 if manual {
@@ -529,7 +565,15 @@ pub fn gcode(project: &Project) -> Result<String, String> {
                     )
                     .unwrap();
                 }
-                writeln!(output, "G0 X{:.4} Y{:.4}", movement.from.x, movement.from.y).unwrap();
+                writeln!(output, "G0 X{:.4} Y{:.4}", entry.x, entry.y).unwrap();
+                if (entry.z - clearance).abs() > 1e-9 {
+                    writeln!(output, "G0 Z{:.4}", entry.z).unwrap();
+                }
+                posted = Point3 {
+                    x: round(entry.x, 4),
+                    y: round(entry.y, 4),
+                    z: round(entry.z, 4),
+                };
                 writeln!(
                     output,
                     "{} S{}",
@@ -839,7 +883,6 @@ fn decorate_playback(
     mut path: crate::cam::Toolpath,
     checked: bool,
 ) -> Result<crate::cam::Toolpath, String> {
-    use crate::cam::{Motion, Move, Point3};
     let Some(machine) = project.machine.as_ref() else {
         return Ok(path);
     };
@@ -853,7 +896,12 @@ fn decorate_playback(
         estimated_seconds: 0.,
     };
     let mut previous: Option<usize> = None;
-    for m in original {
+    let mut resume = 0;
+    for (index, m) in original.iter().enumerate() {
+        if index < resume {
+            mapping.push(path.moves.len());
+            continue;
+        }
         if let Some(old) = previous {
             if project.operations[old].tool_id.or(project.active_tool)
                 != project.operations[m.operation]
@@ -862,30 +910,27 @@ fn decorate_playback(
             {
                 let start = m.from;
                 let clearance = project.travel_clearance();
-                let p = machine
-                    .tool_changer
-                    .manual_position
-                    .unwrap_or([start.x, start.y, clearance]);
+                let configured = machine.tool_changer.manual_position;
+                let p = configured.unwrap_or([start.x, start.y, clearance]);
                 if p.iter().any(|v| !v.is_finite()) || p[2] < clearance {
                     return Err(
                         "Tool-change position must be finite and at or above travel clearance"
                             .into(),
                     );
                 }
-                let high = Point3 {
-                    x: start.x,
-                    y: start.y,
-                    z: p[2],
-                };
                 let station = Point3 {
                     x: p[0],
                     y: p[1],
                     z: p[2],
                 };
-                let low = Point3 {
-                    z: clearance,
-                    ..station
+                let entry = if configured.is_some() {
+                    let (next, entry) = change_entry(&original, index, clearance);
+                    resume = next;
+                    entry
+                } else {
+                    start
                 };
+                let route = change_route(start, entry, station, clearance);
                 let mut push = |from: Point3,
                                 to: Point3,
                                 operation: usize,
@@ -906,32 +951,33 @@ fn decorate_playback(
                         machine.check_point(to)?;
                         machine.check_move(&movement)?;
                     }
-                    path.estimated_seconds += movement.seconds();
                     if movement.motion == Motion::Rapid {
-                        path.rapid_length += from.distance(to);
                         routes.moves.push(movement.clone());
                     }
                     path.moves.push(movement);
                     Ok(())
                 };
-                push(start, high, old, Motion::Rapid)?;
-                push(high, station, old, Motion::Rapid)?;
+                push(route[0], route[1], old, Motion::Rapid)?;
+                push(route[1], route[2], old, Motion::Rapid)?;
                 push(
                     station,
                     station,
                     old,
                     Motion::ToolChange {
                         seconds: machine.tool_changer.change_seconds,
-                        route_known: machine.tool_changer.manual_position.is_some(),
+                        route_known: configured.is_some(),
                     },
                 )?;
-                push(station, low, m.operation, Motion::Rapid)?;
-                push(low, start, m.operation, Motion::Rapid)?;
+                for pair in route[2..].windows(2) {
+                    push(pair[0], pair[1], m.operation, Motion::Rapid)?;
+                }
             }
         }
         mapping.push(path.moves.len());
         previous = Some(m.operation);
-        path.moves.push(m);
+        if index >= resume {
+            path.moves.push(m.clone());
+        }
         if path.moves.len() > 200_000 {
             return Err("Tool-change playback exceeds the path move limit".into());
         }
@@ -941,6 +987,13 @@ fn decorate_playback(
         arc.start = mapping[arc.start];
         arc.end = mapping[arc.end - 1] + 1;
     }
+    path.estimated_seconds = path.moves.iter().map(Move::seconds).sum();
+    path.rapid_length = path
+        .moves
+        .iter()
+        .filter(|m| m.motion == Motion::Rapid)
+        .map(|m| m.from.distance(m.to))
+        .sum();
     if checked {
         crate::collision::check(project, &routes)?;
     }
