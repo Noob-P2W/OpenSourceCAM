@@ -26,7 +26,7 @@ export class Viewport {
  }
  initGL(){this.three=new ThreeView(this.canvas,this.gl);this.canvas.camViewport=this;}
  release(item){if(item?.three)this.three?.remove(item.three)}
- setView(preset){this.preset=preset;this.yaw=preset==='top'||preset==='front'?-Math.PI/2:preset==='right'?0:-Math.PI/4;this.elevation=preset==='top'?Math.PI/2:['front','right'].includes(preset)?0:preset==='axo'?Math.PI/6:Math.asin(1/Math.sqrt(3));this.fit(this.fitTarget||(this.includeReferences?'all':'part'))}
+ setView(preset){this.preset=preset;this.yaw=['top','bottom','front'].includes(preset)?-Math.PI/2:preset==='right'?0:-Math.PI/4;this.elevation=preset==='top'?Math.PI/2:preset==='bottom'?-Math.PI/2:['front','right'].includes(preset)?0:preset==='axo'?Math.PI/6:Math.asin(1/Math.sqrt(3));this.fit(this.fitTarget||(this.includeReferences?'all':'part'))}
  fit(mode='part'){this.cameraFrame=null;this.focusBounds=null;this.fixedScale=null;this.screenAnchor=null;this.fitTarget=typeof mode==='object'?mode:null;this.includeReferences=mode==='all';this.zoom=1;this.pan=[0,0];this.requestDraw()}
  focusPoint(point,span){
   const scale=Math.max(1,Math.min(this.canvas.clientWidth,this.canvas.clientHeight))/span;
