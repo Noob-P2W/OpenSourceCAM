@@ -43,6 +43,47 @@ pub enum ClearingBoundary {
     Stock,
     Selected,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RapidLift {
+    Automatic,
+    Setup,
+}
+
+pub(crate) fn chamfer_tip_depth(
+    project: &crate::model::Project,
+    op: &crate::model::Operation,
+) -> Result<f64, String> {
+    if op.strategy != crate::model::Strategy::Chamfer || !op.settings.chamfer_auto_depth {
+        return Ok(op.depth);
+    }
+    let tool = project
+        .library_tool(Some(op))?
+        .filter(|t| t.kind == crate::tool_library::ToolKind::ChamferMill)
+        .ok_or("Choose a chamfer mill to calculate tip depth")?;
+    let width = op
+        .settings
+        .chamfer_width
+        .ok_or("Select a chamfer face to measure its width")?;
+    let angle = op
+        .settings
+        .chamfer_angle
+        .ok_or("Select a chamfer face to measure its angle")?;
+    let taper = (tool.dimension("included_angle").to_radians() / 2.).tan();
+    if (tool.dimension("included_angle") - (180. - 2. * angle)).abs() > 0.5 {
+        return Err("Choose a chamfer mill matching the measured chamfer angle".into());
+    }
+    let available = (tool.dimension("diameter") - tool.dimension("tip_diameter")) / 2. - width;
+    if available < -1e-8 {
+        return Err(
+            "The selected chamfer mill's cone is too small for the measured chamfer".into(),
+        );
+    }
+    if op.settings.axial_allowance != 0. {
+        return Err("Set axial stock to leave to zero to match the modeled chamfer".into());
+    }
+    Ok((width + 0.1_f64.min(available.max(0.) / taper) * taper) / taper)
+}
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -52,6 +93,14 @@ pub struct Settings {
     pub optimize_links: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stock_clearance: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rapid_lift: Option<RapidLift>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ramp_angle: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ramp_feed: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chamfer_auto_depth: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clearing_boundary: Option<ClearingBoundary>,
     /// For outside clearing, the selected face sets Z without retaining its footprint.
@@ -131,6 +180,8 @@ impl Settings {
             return Err("A contour needs at most 10,000 finite work-coordinate points".into());
         }
         for (name, value, min, max) in [
+            ("Ramp angle", self.ramp_angle, 0.001, 3.),
+            ("Ramp feed", self.ramp_feed, 0.001, 100000.),
             ("Chamfer width", self.chamfer_width, 0.001, 100.),
             ("Pitch", self.pitch, 0.01, 100.),
             ("Thread depth", self.thread_depth, 0.001, 100.),

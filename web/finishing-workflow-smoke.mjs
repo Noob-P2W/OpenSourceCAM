@@ -26,5 +26,24 @@ try{
  await page.getByLabel('Geometry selection',{exact:true}).selectOption('face');
  await page.getByRole('button',{name:'Change selected geometry',exact:true}).click();
  await page.locator('[data-view=top]').click();await idle(page);await page.locator('#selection-hint').filter({hasText:'roughing floor'}).waitFor();p=await point([15,26,0]);await page.mouse.move(p.x,p.y);await page.waitForFunction(()=>document.getElementById('canvas').dataset.hoverSelection==='true');await page.mouse.click(p.x,p.y);await page.locator('#operation-dialog').waitFor({state:'visible'});await saveOperation(page);const clearing=(await state(page)).operations.at(-1);assert.equal(clearing.strategy,'stock_rough');assert.equal(clearing.settings.outside_floor,true);assert.ok(clearing.settings.closed&&clearing.settings.path.length>=3);assert.equal(clearing.settings.height_offset,0);await generate(page);
- assert.deepEqual(errors,[]);await page.screenshot({path:'/tmp/cam-finishing-workflow.png'});console.log('PASS: connected machining edges, hover previews, positive wall offset, zero-height face smoothing with islands, separate chamfer chain and proper milling terminology');
+ const model=[],n=48,levels=[[14,0],[4,0],[3,-1],[3,-6],[14,-6]];
+ for(const [r,z] of levels)for(let i=0;i<n;i++){
+  const a=2*Math.PI*i/n;model.push(`v ${r*Math.cos(a)} ${r*Math.sin(a)} ${z}`);
+ }
+ for(let row=0;row<levels.length;row++)for(let i=0;i<n;i++){
+  const adjacent=(row+1)%levels.length,j=(i+1)%n;
+  const [a,b,c,d]=[row*n+i,row*n+j,adjacent*n+i,adjacent*n+j].map(v=>v+1);
+  model.push(`f ${a} ${b} ${d}`,`f ${a} ${d} ${c}`);
+ }
+ await importModel(page,{name:'chamfer-check.obj',mimeType:'text/plain',buffer:Buffer.from(model.join('\n'))});
+ await page.locator('[data-view=top]').click();await ribbon(page,'2.5D milling','Chamfer milling');
+ assert.equal(await page.getByLabel('Edge selection',{exact:true}).inputValue(),'face');
+ const offset=(await state(page)).part.offset;
+ await page.getByRole('button',{name:'Pick on model',exact:true}).click();
+ p=await point([3.5+offset[0],offset[1],-.5+offset[2]]);
+ await page.mouse.click(p.x,p.y);await page.locator('#operation-dialog').waitFor({state:'visible'});
+ await page.locator('[data-tabs=operation] [data-tab=geometry]').click();
+ assert.ok(Math.abs(Number(await page.getByLabel('Chamfer width · mm',{exact:true}).getAttribute('data-reference-value'))-1)<1e-6);
+ assert.ok(Math.abs(Number(await page.getByLabel('Chamfer angle to face · °',{exact:true}).getAttribute('data-reference-value'))-45)<1e-6);
+ assert.deepEqual(errors,[]);console.log('PASS: exterior and finishing picks, connected edges and measured chamfer-face geometry');
 }catch(e){if(page){console.log('Finishing failure:',await page.locator('#status').textContent(),await page.evaluate(()=>window.lastGeometryError));await page.screenshot({path:'/tmp/cam-finishing-failure.png'})}throw e}finally{await browser.close()}

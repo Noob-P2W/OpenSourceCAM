@@ -361,12 +361,13 @@ async function geometryDraft(strategy,index){
 async function pickOperation(strategy,commit,edgeMode='boundary'){
  const outsideFace=strategy==='stock_rough'&&edgeMode==='face';
  const outsideBoundary=strategy==='stock_rough'&&edgeMode==='exterior';
- pendingFeaturePick=outsideFace||outsideBoundary?null:{strategy,commit};let chainDraft=null;
+ const chamferFace=strategy==='chamfer'&&edgeMode==='face';
+ pendingFeaturePick=outsideFace||outsideBoundary||chamferFace?null:{strategy,commit};let chainDraft=null;
  const edgeSelection=draft=>({outline:[],segments:[...draft.settings.path.slice(1).flatMap((p,i)=>[draft.settings.path[i],p]),...(draft.settings.closed?[draft.settings.path.at(-1),draft.settings.path[0]]:[])],fill:[]});
  const edgeStrategies=['trace','engrave','chamfer','inside_profile','outside_profile','stock_rough'];
  const query=async(ray,extend=false)=>{
-  if(outsideFace||outsideBoundary){
-   const result=await engineCall('geometry',{data:{action:outsideBoundary?'outside_boundary_draft':'outside_face_draft',...ray}});
+  if(outsideFace||outsideBoundary||chamferFace){
+   const result=await engineCall('geometry',{data:{action:chamferFace?'chamfer_face_draft':outsideBoundary?'outside_boundary_draft':'outside_face_draft',...ray}});
    if(result.unavailable)result.selection.unavailable=result.unavailable;
    return result;
   }
@@ -384,7 +385,7 @@ async function pickOperation(strategy,commit,edgeMode='boundary'){
   const feature=await engineCall('geometry',{data:{action:'pick_feature',...ray}});return {draft:await engineCall('geometry',{data:{action:'feature_geometry',feature,strategy}}),selection:featureHighlight(feature)};
  };
  const connected=edgeStrategies.includes(strategy)&&edgeMode==='connected';document.body.dataset.edgePicking=String(edgeStrategies.includes(strategy));
- const hint=outsideBoundary?'Select an exterior wall or the underside':outsideFace?'Select a horizontal face as the roughing floor':connected?'Select connected edges, then Finish selection':edgeStrategies.includes(strategy)?'Select a highlighted edge or boundary chain':['surface_smooth','area_rough'].includes(strategy)?'Select a highlighted horizontal target face':'Select the highlighted machining feature';
+ const hint=chamferFace?'Select the modeled chamfer face':outsideBoundary?'Select an exterior wall or the underside':outsideFace?'Select a horizontal face as the roughing floor':connected?'Select connected edges, then Finish selection':edgeStrategies.includes(strategy)?'Select a highlighted edge or boundary chain':['surface_smooth','area_rough'].includes(strategy)?'Select a highlighted horizontal target face':'Select the highlighted machining feature';
  beginPick(async ray=>{const result=await query(ray,connected);highlight=result.selection;draw();if(result.unavailable){status(result.unavailable,true);return false;}chainDraft=result.draft;if(connected){$('pick-finish').dataset.ready='true';$('pick-finish').disabled=false;return false;}await commit(result.draft);},hint,null,async ray=>(await query(ray,connected)).selection);
  if(outsideBoundary){
   let bottom=$('pick-underside');
@@ -449,8 +450,6 @@ function operationActions(index){
   {label:'Edit operation',action:()=>shell.openOperation(index)},
   {label:'Operation enabled',checked:op.enabled,action:()=>task(async()=>{op.enabled=!op.enabled;await changed();render()})},
   {label:'Duplicate operation',action:()=>task(()=>sessionEdit({kind:'duplicate_operation',index}))},
-  {label:'Move operation up',disabled:index===0,action:()=>task(()=>sessionEdit({kind:'move_operation',index,target:index-1}))},
-  {label:'Move operation down',disabled:index===project.operations.length-1,action:()=>task(()=>sessionEdit({kind:'move_operation',index,target:index+1}))},
   {label:'Delete operation',action:()=>task(()=>sessionEdit({kind:'delete_operation',index}))}
  ];
 }

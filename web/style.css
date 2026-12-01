@@ -149,3 +149,7 @@ body[data-issues=true] #inspector>.context-heading,body[data-issues=true] #selec
  body:not([data-issues=true],[data-feature-inspect=true]) .workbench:has(#canvas[data-issue-move]):not(:has(.vise-dock[open])){grid-template-columns:var(--browser-width,260px) minmax(0,1fr)}
  body:not([data-issues=true],[data-feature-inspect=true]):has(#canvas[data-issue-move]) #inspector:not(:has(.vise-dock[open])){display:none}
 }
+
+.operation-drag{flex:none;padding:0 6px;min-height:32px;cursor:grab;touch-action:none}
+.operation-dragging{opacity:.55}
+.operation-drop{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}

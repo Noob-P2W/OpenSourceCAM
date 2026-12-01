@@ -8,8 +8,15 @@ try{
  await ribbon(page,'2.5D milling','2D pocket clearing');await page.getByRole('button',{name:'Pick on model',exact:true}).click();
  const point=await page.locator('#canvas').evaluate(canvas=>{const [x,y]=canvas.camViewport.projectWorld([6,6,-2]),r=canvas.getBoundingClientRect();return{x:x+r.left,y:y+r.top}});
  await page.mouse.move(point.x,point.y);await page.waitForFunction(()=>document.getElementById('canvas').dataset.hoverSelection==='true');await page.mouse.click(point.x,point.y);await page.locator('#operation-dialog').waitFor({state:'visible'});
- await page.getByRole('tab',{name:'Passes',exact:true}).click();await page.locator('#operation-dialog').getByLabel('Step down · mm',{exact:true}).fill('0.5');await page.locator('#operation-dialog').getByLabel('Axial stock to leave · mm',{exact:true}).fill('0.2');await saveOperation(page);await generate(page);
- const op=(await state(page)).operations.at(-1);assert.equal(op.strategy,'pocket');assert.equal(op.settings.islands.length,0);assert.ok(op.model_link);assert.equal(op.settings.step_down,.5);
+ await page.getByRole('tab',{name:'Passes',exact:true}).click();
+ await page.locator('#operation-dialog').getByLabel('Entry',{exact:true}).selectOption('ramp');
+ await page.getByLabel('Maximum ramp angle · °',{exact:true}).fill('2');
+ await page.getByLabel('Ramp feed override · mm/min',{exact:true}).fill('65');
+ await page.getByRole('tab',{name:'Heights & accuracy',exact:true}).click();
+ assert.equal(await page.getByLabel('Rapid Z lift',{exact:true}).inputValue(),'automatic');
+ await page.getByRole('tab',{name:'Passes',exact:true}).click();
+ await page.locator('#operation-dialog').getByLabel('Step down · mm',{exact:true}).fill('0.5');await page.locator('#operation-dialog').getByLabel('Axial stock to leave · mm',{exact:true}).fill('0.2');await saveOperation(page);await generate(page);
+ const op=(await state(page)).operations.at(-1);assert.equal(op.strategy,'pocket');assert.equal(op.settings.islands.length,0);assert.ok(op.model_link);assert.equal(op.settings.step_down,.5);assert.equal(op.settings.entry,'ramp');assert.equal(op.settings.ramp_angle,2);
  const stock=(await state(page)).stock;
  const extent=await page.evaluate(()=>{const cuts=window.auditMoves.filter(m=>!m.rapid&&m.from[2]===m.to[2]);const points=cuts.flatMap(m=>[m.from,m.to]);return{minX:Math.min(...points.map(p=>p[0])),maxX:Math.max(...points.map(p=>p[0])),minY:Math.min(...points.map(p=>p[1])),maxY:Math.max(...points.map(p=>p[1]))}});
  assert.ok(extent.minX>=5&&extent.maxX<=stock.width-5&&extent.minY>=5&&extent.maxY<=stock.height-5,'Pocket picking must retain its selected floor boundary');

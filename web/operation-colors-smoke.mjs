@@ -19,5 +19,15 @@ try{
  await page.locator('#progress').evaluate((input,value)=>{input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}))},target);const progress=Number(await page.locator('#progress').inputValue());assert.ok(progress>0&&progress<100);await page.waitForFunction(()=>document.getElementById('progress').dataset.operation==='1');await page.waitForFunction(()=>{const b=document.getElementById('canvas').camViewport.pathBuffers;return b.filter(i=>i.operation===2).every(i=>i.drawCount===0)&&b.some(i=>i.operation===0&&i.drawCount>0)});
  await page.screenshot({path:'/tmp/cam-operation-colors.png'});
  await page.locator('.op').nth(0).click({button:'right'});await page.getByRole('menuitem',{name:'Disable 3 selected operations',exact:true}).click();await idle(page);assert.ok((await state(page)).operations.every(op=>!op.enabled));assert.equal(await page.locator('.op[aria-selected=true]').count(),3);assert.equal(await page.locator('#progress').evaluate(i=>i.style.backgroundImage),'');await page.locator('#undo').click();await idle(page);assert.ok((await state(page)).operations.every(op=>op.enabled));assert.deepEqual(errors,[]);
- console.log('PASS: type colors, timed operation sections, hover without geometry rebuild, Ctrl/Shift path filtering, timeline seek and atomic batch enable/disable undo');
+ const order=(await state(page)).operations.map(op=>op.name);
+ const handle=await page.getByRole('button',{name:'Drag operation 1 to reorder',exact:true}).boundingBox();
+ const destination=await page.locator('.op').nth(2).boundingBox();
+ await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+ await page.mouse.down();
+ await page.mouse.move(destination.x+destination.width/2,destination.y+destination.height/2,{steps:5});
+ await page.mouse.up();await idle(page);
+ assert.deepEqual((await state(page)).operations.map(op=>op.name),[order[1],order[2],order[0]]);
+ await page.locator('#undo').click();await idle(page);
+ assert.deepEqual((await state(page)).operations.map(op=>op.name),order);
+ console.log('PASS: type colors, operation filtering, timeline seek, undo and drag to reorder');
 }finally{await browser.close()}

@@ -451,7 +451,11 @@ autosave and activation flow through Save workspace and update.
 Selected 2D pocket regions use direct inward offsets with round joins. The
 planner subtracts islands and the model geometry above each cutting layer.
 Model-linked 2D offset clearing also uses vector passes within its geometry
-budget. Existing numeric pocket entry cycles retain their entry behavior.
+budget. Ramp entry follows an approved clearing span, with angle and feed
+overrides capped by the tool preset. Numeric pocket and circular clearing entry
+modes use the same ramp overrides. Automatic rapid Z lift uses the remaining
+stock and fixture envelope with the configured gap. Full setup clearance is
+available for operations that need fixed-height positioning.
 
 Rest machining is available in Passes for selected pockets, selected Outside
 clearing contours and 2D offset clearing. Add an earlier enabled roughing
@@ -467,6 +471,15 @@ tangent line/arc chains. The usual stock, fixture and NC preflight still
 applies. Unsupported placements, source units or joins follow the existing
 compensated mesh chain. G2/G3 and supported G5 posts use the shared arc stream.
 G1 posts sample it at the operation chord tolerance.
+
+Chamfer face selection measures a constant-angle band between closed horizontal
+loops or a straight bevel between parallel edges. The matched chamfer mill
+supplies tip diameter and cone limits for the calculated cut depth. Edge-based
+selection supports manually specified chamfers.
+Model-linked planar finishing covers the selected plane out to its edges and
+keeps cutter clearance around geometry that rises above the plane. Hole openings
+can be crossed at finish height. The roughing check uses these same passes and
+the material removed by earlier operations.
 
 ## Planar outside clearing and automatic calculation
 

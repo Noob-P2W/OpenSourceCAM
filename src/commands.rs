@@ -355,6 +355,10 @@ pub enum GeometryQuery {
         origin: [f64; 3],
         direction: [f64; 3],
     },
+    ChamferFaceDraft {
+        origin: [f64; 3],
+        direction: [f64; 3],
+    },
     OutsideBoundaryDraft {
         origin: [f64; 3],
         direction: [f64; 3],
@@ -497,6 +501,21 @@ pub fn geometry_query(project: &Project, query: GeometryQuery) -> Result<Value, 
         .as_ref()
         .ok_or("Import a model to select machining geometry")?;
     match query {
+        GeometryQuery::ChamferFaceDraft { origin, direction } => {
+            match crate::features::pick_chamfer(project, origin, direction) {
+                Ok((draft, ids)) => {
+                    let mesh = &part.geometry.mesh;
+                    let fill: Vec<_> = ids
+                        .into_iter()
+                        .map(|id| mesh.triangles[id].map(|i| part.point(mesh.vertices[i as usize])))
+                        .collect();
+                    Ok(json!({"draft": draft, "selection": {"fill": fill, "outline": []}}))
+                }
+                Err(error) => Ok(
+                    json!({"selection": crate::faces::pick(part, origin, direction)?, "unavailable": error}),
+                ),
+            }
+        }
         GeometryQuery::PickFeature { origin, direction } => Ok(json!(
             crate::features::pick_feature(project, origin, direction)?
         )),
@@ -854,7 +873,7 @@ pub fn operation_defaults(
         .unwrap_or_else(|| crate::operation::inferred_milling_mode(op, spin));
 
     Ok(
-        json!({"milling_mode":milling_mode,"feed":inherited_feed,"plunge":inherited_plunge,"spindle_rpm":tool.spindle_rpm,"step_down":tool.step_down,"step_over_percent":tool.step_over*100.,"finish_feed":op.settings.feed.unwrap_or(inherited_feed),"clearance":project.clearance,"retract":clearance,"start_depth":0.,"surface_step":0.5,"path_tolerance":0.01,"peck_clearance":0.254,"pitch":record.filter(|r|r.kind==crate::tool_library::ToolKind::ThreadMill).map(|r|r.dimension("thread_pitch")),"thread_depth":0.3,"chamfer_width":0.3,"taper_angle":0.,"v_width":record.filter(|r|r.kind==crate::tool_library::ToolKind::ChamferMill).map(|r|r.dimension("tip_diameter")+2.*(op.depth-op.settings.axial_allowance)*(r.dimension("included_angle").to_radians()/2.).tan()),"tool_name":tool.name,"preset_name":record.and_then(|r|r.preset(op.preset_id).ok()).map(|p|p.name.clone())}),
+        json!({"milling_mode":milling_mode,"chamfer_tip_depth":crate::operation::chamfer_tip_depth(project,op).ok(),"feed":inherited_feed,"plunge":inherited_plunge,"spindle_rpm":tool.spindle_rpm,"step_down":tool.step_down,"step_over_percent":tool.step_over*100.,"finish_feed":op.settings.feed.unwrap_or(inherited_feed),"clearance":project.clearance,"retract":clearance,"start_depth":0.,"surface_step":0.5,"path_tolerance":0.01,"peck_clearance":0.254,"pitch":record.filter(|r|r.kind==crate::tool_library::ToolKind::ThreadMill).map(|r|r.dimension("thread_pitch")),"thread_depth":0.3,"chamfer_width":0.3,"taper_angle":0.,"v_width":record.filter(|r|r.kind==crate::tool_library::ToolKind::ChamferMill).map(|r|r.dimension("tip_diameter")+2.*(op.depth-op.settings.axial_allowance)*(r.dimension("included_angle").to_radians()/2.).tan()),"tool_name":tool.name,"preset_name":record.and_then(|r|r.preset(op.preset_id).ok()).map(|p|p.name.clone())}),
     )
 }
 

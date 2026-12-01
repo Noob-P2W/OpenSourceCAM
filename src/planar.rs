@@ -110,6 +110,23 @@ pub fn raster_obstacles(
     step: f64,
     obstacles: &[Vec<[f64; 3]>],
 ) -> Result<Vec<[[f64; 2]; 2]>, String> {
+    raster_region(rings, radius, step, obstacles, radius)
+}
+pub(crate) fn finish_raster(
+    outer: &[Vec<[f64; 3]>],
+    radius: f64,
+    step: f64,
+    obstacles: &[Vec<[f64; 3]>],
+) -> Result<Vec<[[f64; 2]; 2]>, String> {
+    raster_region(outer, radius, step, obstacles, 0.)
+}
+fn raster_region(
+    rings: &[Vec<[f64; 3]>],
+    radius: f64,
+    step: f64,
+    obstacles: &[Vec<[f64; 3]>],
+    edge_clearance: f64,
+) -> Result<Vec<[[f64; 2]; 2]>, String> {
     let n = validate_rings(rings)?;
     if !radius.is_finite() || radius <= 0. || !step.is_finite() || step <= 0. {
         return Err("Choose a positive cutter diameter and stepover".into());
@@ -119,13 +136,13 @@ pub fn raster_obstacles(
         .flatten()
         .map(|p| p[1])
         .fold(f64::INFINITY, f64::min)
-        + radius;
+        + edge_clearance.max(1e-8);
     let hi = rings
         .iter()
         .flatten()
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max)
-        - radius;
+        - edge_clearance.max(1e-8);
     if hi < lo {
         return Err("The selected face is narrower than the cutter".into());
     }
@@ -145,7 +162,7 @@ pub fn raster_obstacles(
                 if (a[1] > y) != (b[1] > y) {
                     crossings.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
                 }
-                if let Some(span) = capsule(y, a, b, (radius - 1e-8).max(0.)) {
+                if let Some(span) = capsule(y, a, b, (edge_clearance - 1e-8).max(0.)) {
                     blocked.push(span);
                 }
             }
@@ -187,22 +204,35 @@ pub fn raster_obstacles(
             }
             merged.push(span);
         }
-        for cut in merged {
-            let mut next = Vec::new();
-            for [a, b] in spans {
-                if cut[1] <= a || cut[0] >= b {
-                    next.push([a, b]);
-                } else {
-                    if cut[0] > a {
-                        next.push([a, cut[0]]);
-                    }
-                    if cut[1] < b {
-                        next.push([cut[1], b]);
-                    }
-                }
+        let mut span_index = 0;
+        let mut cut_index = 0;
+        let mut safe = Vec::new();
+        while span_index < spans.len() {
+            let [a, b] = spans[span_index];
+            let Some(&cut) = merged.get(cut_index) else {
+                safe.extend_from_slice(&spans[span_index..]);
+                break;
+            };
+            if cut[1] <= a {
+                cut_index += 1;
+                continue;
             }
-            spans = next;
+            if cut[0] >= b {
+                safe.push([a, b]);
+                span_index += 1;
+                continue;
+            }
+            if cut[0] > a {
+                safe.push([a, cut[0]]);
+            }
+            if cut[1] < b {
+                spans[span_index][0] = cut[1];
+                cut_index += 1;
+            } else {
+                span_index += 1;
+            }
         }
+        let mut spans = safe;
         if row % 2 == 1 {
             spans.reverse();
         }

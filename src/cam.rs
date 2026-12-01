@@ -99,6 +99,8 @@ struct Builder {
     ramp_angle: f64,
     entry_radius: f64,
     ramp_feed: f64,
+    ramp_clearing: bool,
+    lift_above_cut: bool,
     lead_in_feed: f64,
     lead_out_feed: f64,
 }
@@ -200,7 +202,18 @@ impl Builder {
         if let Some(gap) = self.stock_clearance {
             let q = [self.position.x, self.position.y];
             if let Some(top) = self.stock_height(q, q) {
-                let local = (top + gap).max(self.position.z);
+                let cut = self.lift_above_cut
+                    && self
+                        .path
+                        .moves
+                        .last()
+                        .is_some_and(|m| matches!(m.motion, Motion::Cut | Motion::Plunge));
+                let min_z = if cut {
+                    (self.position.z + gap).min(self.clearance)
+                } else {
+                    self.position.z
+                };
+                let local = (top + gap).max(min_z);
                 if local <= self.clearance {
                     z = local;
                 }
@@ -221,7 +234,18 @@ impl Builder {
         let mut certified = false;
         if let Some(gap) = self.stock_clearance {
             if let Some(top) = top {
-                let local = (top + gap).max(z);
+                let min_z = if self.lift_above_cut {
+                    let from = self
+                        .path
+                        .moves
+                        .last()
+                        .filter(|m| matches!(m.motion, Motion::Cut | Motion::Plunge))
+                        .map_or(z, |m| m.to.z.max(z));
+                    (from + gap).min(self.clearance)
+                } else {
+                    z
+                };
+                let local = (top + gap).max(min_z);
                 if local <= self.clearance {
                     travel = local;
                     certified = true;
@@ -1130,6 +1154,7 @@ fn generate_inner(
             o.enabled
                 && (o.settings.stock_clearance.is_some()
                     || o.settings.optimize_links
+                    || o.settings.rapid_lift == Some(crate::operation::RapidLift::Automatic)
                     || o.strategy == Strategy::ParallelFinish
                     || milling2d::planar_rough(o)
                     || (o.strategy == Strategy::StockRough && o.model_link.is_some()))
@@ -1141,6 +1166,8 @@ fn generate_inner(
         ramp_angle: 3.,
         entry_radius: project.tool.diameter / 4.,
         ramp_feed: project.tool.feed,
+        ramp_clearing: false,
+        lift_above_cut: false,
         lead_in_feed: project.tool.feed,
         lead_out_feed: project.tool.feed,
         rapid: project.machine.as_ref().map_or(3000.0, |m| m.rapid_feed),
@@ -1160,11 +1187,14 @@ fn generate_inner(
             .map_err(|e| format!("Operation {} ({}): {e}", index + 1, op.name))?;
         b.cutter = crate::stock::footprint(project, index)?;
         b.certificate_error = op.settings.path_tolerance.unwrap_or(0.01) + 0.0002;
-        b.stock_clearance = op.settings.stock_clearance.or_else(|| {
-            op.settings
-                .optimize_links
-                .then_some(0.5_f64.min(b.clearance))
-        });
+        use crate::operation::RapidLift;
+        b.lift_above_cut = op.settings.rapid_lift == Some(RapidLift::Automatic);
+        b.stock_clearance = match op.settings.rapid_lift {
+            Some(RapidLift::Setup) => None,
+            _ => op.settings.stock_clearance.or_else(|| {
+                (b.lift_above_cut || op.settings.optimize_links).then_some(0.5_f64.min(b.clearance))
+            }),
+        };
         b.optimize_links = op.settings.optimize_links;
         b.bodies =
             if b.stock_clearance.is_some() || project.process == crate::process::Process::Milling {
@@ -1187,11 +1217,15 @@ fn generate_inner(
                 .unwrap_or(fallback)
         };
         b.entry_radius = tool.diameter / 4.;
-        b.ramp_angle = value("ramp_angle", 3.).min(3.);
-        b.ramp_feed = value("ramp_feed", tool.feed).min(tool.feed);
+        b.ramp_angle = value("ramp_angle", 3.).min(op.settings.ramp_angle.unwrap_or(3.));
+        b.ramp_feed = value("ramp_feed", tool.feed)
+            .min(op.settings.ramp_feed.unwrap_or(tool.feed))
+            .min(tool.feed);
+        b.ramp_clearing =
+            milling2d::planar_rough(op) && op.settings.entry == crate::operation::Entry::Ramp;
         b.lead_in_feed = value("lead_in_feed", tool.feed).min(tool.feed);
         b.lead_out_feed = value("lead_out_feed", tool.feed).min(tool.feed);
-        if matches!(op.strategy, Strategy::Pocket | Strategy::CircularPocket)
+        if (b.ramp_clearing || matches!(op.strategy, Strategy::Pocket | Strategy::CircularPocket))
             && op.settings.entry != crate::operation::Entry::Plunge
             && b.ramp_angle <= 0.
         {

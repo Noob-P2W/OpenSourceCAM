@@ -58,8 +58,64 @@ fn face_region(op: &Operation) -> Result<FaceRegion, String> {
         level + op.settings.height_offset.unwrap_or(0.) + op.settings.axial_allowance,
     ))
 }
-// Project geometry above the current cut plane. Recompute at each stepdown so
-// upper passes clear over lower features while keeping sloped walls protected.
+fn model_above(part: &crate::import::Part, floor: f64) -> impl Iterator<Item = Vec<[f64; 3]>> + '_ {
+    part.geometry
+        .mesh
+        .triangles
+        .iter()
+        .filter_map(move |triangle| {
+            let points = triangle.map(|i| part.point(part.geometry.mesh.vertices[i as usize]));
+            if points.iter().all(|q| q[2] <= floor + 1e-6) {
+                return None;
+            }
+            let mut polygon = Vec::new();
+            for i in 0..3 {
+                let a = points[i];
+                let b = points[(i + 1) % 3];
+                if a[2] > floor {
+                    polygon.push(a);
+                }
+                if (a[2] > floor) != (b[2] > floor) {
+                    let t = (floor - a[2]) / (b[2] - a[2]);
+                    polygon.push(std::array::from_fn(|k| a[k] + t * (b[k] - a[k])));
+                }
+            }
+            Some(polygon)
+        })
+}
+
+fn finish_paths(
+    p: &Project,
+    op: &Operation,
+    tool: &crate::model::Tool,
+) -> Result<Vec<[[f64; 2]; 2]>, String> {
+    let (rings, z) = face_region(op)?;
+    let radius = tool.diameter / 2.;
+    let spacing = tool.diameter * tool.step_over;
+    if let Some(part) = p.part.as_ref().filter(|_| op.model_link.is_some()) {
+        let outer = &rings[..1];
+        let bounds: [[f64; 2]; 2] = std::array::from_fn(|axis| {
+            let (lo, hi) = outer[0]
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+                    (lo.min(q[axis]), hi.max(q[axis]))
+                });
+            [lo - radius, hi + radius]
+        });
+        let obstacles: Vec<_> = model_above(part, z)
+            .filter(|poly| {
+                (0..2).all(|axis| {
+                    !poly.iter().all(|q| q[axis] < bounds[axis][0])
+                        && !poly.iter().all(|q| q[axis] > bounds[axis][1])
+                })
+            })
+            .collect();
+        return crate::planar::finish_raster(outer, radius, spacing, &obstacles);
+    }
+    crate::planar::raster(&rings, radius, spacing)
+}
+
+// Project geometry at each stepdown, keeping material above the cutting plane.
 fn area_paths(
     p: &Project,
     op: &Operation,
@@ -96,37 +152,14 @@ fn area_paths(
             [-margin, p.stock.height + margin, floor],
         ];
     }
-    let mut obstacles = retained.into_iter().collect::<Vec<_>>();
+    let mut obstacles: Vec<_> = retained.into_iter().collect();
     if let Some(part) = &p.part {
         let floor = if op.strategy == Strategy::StockRough && !outside_clearing {
             f64::NEG_INFINITY
         } else {
             level - op.settings.axial_allowance
         };
-        for triangle in &part.geometry.mesh.triangles {
-            let points: Vec<_> = triangle
-                .iter()
-                .map(|i| part.point(part.geometry.mesh.vertices[*i as usize]))
-                .collect();
-            if points.iter().all(|q| q[2] <= floor + 1e-6) {
-                continue;
-            }
-            let mut clipped = Vec::new();
-            for i in 0..3 {
-                let a = points[i];
-                let b = points[(i + 1) % 3];
-                if a[2] > floor {
-                    clipped.push(a);
-                }
-                if (a[2] > floor) != (b[2] > floor) {
-                    let t = (floor - a[2]) / (b[2] - a[2]);
-                    clipped.push(std::array::from_fn(|k| a[k] + t * (b[k] - a[k])));
-                }
-            }
-            if !clipped.is_empty() {
-                obstacles.push(clipped);
-            }
-        }
+        obstacles.extend(model_above(part, floor));
     }
     if z > 1e-7 {
         return Err("2D offset clearing bottom must be at or below stock top".into());
@@ -175,7 +208,7 @@ fn compensation(p: &Project, op: &Operation) -> Result<(f64, bool), String> {
             .library_tool(Some(op))?
             .ok_or("Select a measured chamfer mill")?;
         let contact = record.dimension("tip_diameter") / 2.
-            + (op.depth - op.settings.axial_allowance)
+            + (crate::operation::chamfer_tip_depth(p, op)? - op.settings.axial_allowance)
                 * (record.dimension("included_angle").to_radians() / 2.).tan();
         let width = op.settings.chamfer_width.unwrap_or(0.3);
         if contact < width {
@@ -266,10 +299,9 @@ pub(super) fn verify_stock(
     }
     let tool = p.operation_tool(op)?;
     let clear = if op.strategy == Strategy::SurfaceSmooth {
-        let (rings, z) = face_region(op)?;
-        crate::planar::raster(&rings, tool.diameter / 2., tool.diameter * tool.step_over)?
-            .iter()
-            .all(|[a, b]| {
+        let (_, z) = face_region(op)?;
+        z + tool.step_down >= -cleared_top(p, index) - EPS
+            || finish_paths(p, op, &tool)?.iter().all(|[a, b]| {
                 state.is_clear(
                     Point3 {
                         x: a[0],
@@ -475,6 +507,65 @@ pub(super) fn cut_spans(
     cut_clearing_spans(spans, b, cancel, false)
 }
 
+fn enter_clearing(
+    b: &mut Builder,
+    from: Point3,
+    edge: Span,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if !b.ramp_clearing {
+        return b.enter(from.x, from.y, from.z);
+    }
+    let xy = [from.x, from.y];
+    let radius = b.cutter.map_or(0., |t| t.radius) + b.certificate_error;
+    let top = b.remaining.top(xy, xy, radius).unwrap_or(0.).max(from.z);
+    if top <= from.z + EPS {
+        return b.enter(from.x, from.y, from.z);
+    }
+    // Stay on the approved tool-centre path, including any compensated arc.
+    // If entry begins near a span end, use the span backwards first.
+    let mut end = edge.to;
+    if edge.arc.is_none() && from.distance(edge.from) > from.distance(end) {
+        end = edge.from;
+    }
+    let length = if let Some(arc) = edge.arc {
+        let r = (from.x - arc.center[0]).hypot(from.y - arc.center[1]);
+        let (parts, segments) = Builder::arc_sampling(r, arc.sweep, 0.001)?;
+        let count = (parts * segments) as f64;
+        2. * r * count * (arc.sweep.abs() / (2. * count)).sin()
+    } else {
+        from.distance(end)
+    };
+    let passes = ((top - from.z) / (length * b.ramp_angle.to_radians().tan()))
+        .ceil()
+        .max(1.);
+    if !passes.is_finite() || passes > MAX_LAYERS as f64 {
+        return Err("Ramp entry needs a longer cutter path or a smaller stepdown".into());
+    }
+    // Always return to the original entry point at the cutting depth.
+    let passes = (passes as usize).next_multiple_of(2);
+    b.enter(from.x, from.y, top)?;
+    let feed = b.feed;
+    b.feed = b.ramp_feed.min(feed);
+    for pass in 1..=passes {
+        cancelled(cancel)?;
+        let z = top + (from.z - top) * pass as f64 / passes as f64;
+        let point = if pass % 2 == 1 { end } else { from };
+        if let Some(arc) = edge.arc {
+            b.arc_xy(
+                arc.center,
+                if pass % 2 == 1 { arc.sweep } else { -arc.sweep },
+                z,
+                0.001,
+            )?;
+        } else {
+            b.feed_cut(point.x, point.y, z)?;
+        }
+    }
+    b.feed = feed;
+    Ok(())
+}
+
 fn cut_clearing_spans(
     spans: &[Span],
     b: &mut Builder,
@@ -549,7 +640,9 @@ fn cut_clearing_spans(
                 continue;
             }
             if attached
-                && (air_length <= 4. * radius || !b.cleared_link(span.from, air_length, !smooth)?)
+                && (air_length <= 4. * radius
+                    || b.ramp_clearing
+                    || !b.cleared_link(span.from, air_length, !smooth)?)
             {
                 for &link in &air {
                     emit_span(b, link, smooth, offset_pass)?;
@@ -558,7 +651,7 @@ fn cut_clearing_spans(
             air.clear();
             air_length = 0.;
             if !attached {
-                b.enter(span.from.x, span.from.y, span.from.z)?;
+                enter_clearing(b, span.from, edge, cancel)?;
                 attached = true;
             }
             pending = Some(span);
@@ -594,7 +687,7 @@ pub(super) fn validate(p: &Project, op: &Operation, index: usize) -> Result<(), 
         ) {
         op.settings.height_offset.map_or(op.depth, |h| -h) - op.settings.axial_allowance
     } else {
-        op.depth - op.settings.axial_allowance
+        crate::operation::chamfer_tip_depth(p, op)? - op.settings.axial_allowance
     };
     if op.strategy == Strategy::SurfaceSmooth || planar_rough(op) {
         if planar_rough(op) && (op.settings.spring_passes > 0 || op.settings.finish_feed.is_some())
@@ -616,8 +709,8 @@ pub(super) fn validate(p: &Project, op: &Operation, index: usize) -> Result<(), 
                 "Outside clearing uses the stock boundary around the retained island".into(),
             );
         }
-        if op.strategy == Strategy::Pocket && op.settings.entry != crate::operation::Entry::Plunge {
-            return Err("Selected pocket regions currently require plunge entry".into());
+        if planar_rough(op) && op.settings.entry == crate::operation::Entry::Helix {
+            return Err("Selected clearing regions support ramp or plunge entry".into());
         }
         if op.strategy == Strategy::Pocket
             && op.settings.pocket_pattern != crate::operation::PocketPattern::Offset
@@ -653,7 +746,7 @@ pub(super) fn validate(p: &Project, op: &Operation, index: usize) -> Result<(), 
             }
             area_paths(p, op, z, &AtomicBool::new(false), None, None)?;
         } else {
-            crate::planar::raster(&rings, tool.diameter / 2., tool.diameter * tool.step_over)?;
+            finish_paths(p, op, &tool)?;
         }
         return Ok(());
     }
@@ -989,7 +1082,7 @@ pub(super) fn generate(
         ) {
         op.settings.height_offset.map_or(op.depth, |h| -h) - op.settings.axial_allowance
     } else {
-        op.depth - op.settings.axial_allowance
+        crate::operation::chamfer_tip_depth(p, op)? - op.settings.axial_allowance
     };
     let top = if matches!(op.strategy, Strategy::SmoothRough | Strategy::Slot) {
         material_top(p, index)
@@ -1002,9 +1095,9 @@ pub(super) fn generate(
         {
             return Err("Outside clearing requires a closed planar contour".into());
         }
-        let (rings, z) = face_region(op)?;
+        let (_, z) = face_region(op)?;
         let paths = if op.strategy == Strategy::SurfaceSmooth {
-            crate::planar::raster(&rings, tool.diameter / 2., tool.diameter * tool.step_over)?
+            finish_paths(p, op, &tool)?
         } else {
             Vec::new()
         };

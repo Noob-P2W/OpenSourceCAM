@@ -144,9 +144,18 @@ impl RemainingStock {
                 if !self.tick() {
                     return None;
                 }
+                let height = self.upper[y * self.nx + x];
+                if height <= top {
+                    continue;
+                }
                 let q = [(x as f64 + 0.5) * self.dx, (y as f64 + 0.5) * self.dy];
-                if crate::planar::distance(q, [a[0], a[1], 0.], [b[0], b[1], 0.]) <= pad {
-                    top = top.max(self.upper[y * self.nx + x]);
+                let from = [a[0], a[1], 0.];
+                let to = [b[0], b[1], 0.];
+                let d = crate::planar::distance(q, from, to);
+                if d <= radius
+                    || (d <= pad && intersects_cell(a, b, q, [self.dx / 2., self.dy / 2.], radius))
+                {
+                    top = height;
                 }
             }
         }
@@ -210,6 +219,36 @@ impl RemainingStock {
             .map(|h| (h - self.bottom).max(0.) * self.dx * self.dy)
             .sum()
     }
+}
+
+fn intersects_cell(
+    a: [f64; 2],
+    b: [f64; 2],
+    center: [f64; 2],
+    half: [f64; 2],
+    radius: f64,
+) -> bool {
+    let contained =
+        |p: [f64; 2]| (0..2).all(|axis| (p[axis] - center[axis]).abs() <= half[axis] + 1e-9);
+    if contained(a) || contained(b) {
+        return true;
+    }
+    let [x, y] = center;
+    let [dx, dy] = half;
+    let cell = [
+        [x - dx, y - dy, 0.],
+        [x + dx, y - dy, 0.],
+        [x + dx, y + dy, 0.],
+        [x - dx, y + dy, 0.],
+    ];
+    (0..4).any(|i| {
+        crate::planar::segment_distance(
+            [a[0], a[1], 0.],
+            [b[0], b[1], 0.],
+            cell[i],
+            cell[(i + 1) % 4],
+        ) <= radius + 1e-9
+    })
 }
 fn certificate(p: [f64; 2], a: Point3, b: Point3, tool: Footprint, pad: f64) -> Option<f64> {
     let r = tool.radius - pad;

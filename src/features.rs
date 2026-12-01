@@ -1141,6 +1141,156 @@ pub fn survey(project: &Project) -> Result<serde_json::Value, String> {
 }
 
 /// Direct selection inspects all XY opening levels, without a separate recognition action.
+pub(crate) fn pick_chamfer(
+    project: &Project,
+    origin: [f64; 3],
+    direction: [f64; 3],
+) -> Result<(Operation, Vec<usize>), String> {
+    let part = project.part.as_ref().ok_or("Import a model first")?;
+    let (hit, t) = crate::faces::ray_hit(part, origin, direction)?;
+    let picked: [f64; 3] = std::array::from_fn(|i| origin[i] + t * direction[i]);
+    let sky = part.bounds().max[2] + 1.;
+    let (_, clear) = crate::faces::ray_hit(part, [picked[0], picked[1], sky], [0., 0., -1.])?;
+    if (sky - clear - picked[2]).abs() > TOLERANCE {
+        return Err("The selected chamfer is covered in this setup".into());
+    }
+    let topology = Topology::build(part, &AtomicBool::new(false))?;
+    let error = "Select a constant-angle chamfer face with horizontal upper and lower edges";
+    let normal = |i: usize| {
+        let n = crate::import::normal(topology.triangles[i].map(|v| topology.vertices[v]));
+        let length = n[0].hypot(n[1]).hypot(n[2]);
+        n.map(|v| v / length)
+    };
+    let slope = |i: usize| {
+        let n = normal(i);
+        (n[2] > 0.).then(|| n[0].hypot(n[1]).atan2(n[2]).to_degrees())
+    };
+    let angle = slope(hit).filter(|a| (1. ..89.).contains(a)).ok_or(error)?;
+    let mut pending = vec![hit];
+    let mut faces = BTreeSet::from([hit]);
+    let mut edges = Vec::new();
+    while let Some(face) = pending.pop() {
+        let t = topology.triangles[face];
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let adjacent = &topology.edges[&edge(a, b)];
+            let other = if adjacent[0] == face {
+                adjacent[1]
+            } else {
+                adjacent[0]
+            };
+            if faces.contains(&other) {
+                continue;
+            }
+            if slope(other).is_some_and(|s| (s - angle).abs() <= 0.6) {
+                faces.insert(other);
+                pending.push(other);
+            } else {
+                edges.push((a, b));
+            }
+        }
+    }
+    let loops = trace_loops(&edges).ok_or("The chamfer boundary is open or branches")?;
+    let mut rings: Vec<_> = loops
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|i| topology.vertices[*i])
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut op = crate::commands::operation_template(project, Strategy::Chamfer);
+    let Some(upper) = rings.first() else {
+        return Err(error.into());
+    };
+    let z_top = upper.iter().map(|q| q[2]).fold(f64::NEG_INFINITY, f64::max);
+    let z_bottom = upper.iter().map(|q| q[2]).fold(f64::INFINITY, f64::min);
+    if rings.len() == 1 && z_top - z_bottom > TOLERANCE {
+        let seed = normal(hit);
+        if faces
+            .iter()
+            .any(|i| normal(*i).iter().zip(seed).map(|(a, b)| a * b).sum::<f64>() < 1. - 1e-8)
+        {
+            return Err("Select a closed chamfer or a straight planar bevel face".into());
+        }
+        let ends = |z: f64| {
+            let mut seam: Vec<_> = upper
+                .iter()
+                .copied()
+                .filter(|q| (q[2] - z).abs() < 1e-6)
+                .collect();
+            seam.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            Some([*seam.first()?, *seam.last()?])
+        };
+        let [a, b] = ends(z_top).ok_or(error)?;
+        let [c, d] = ends(z_bottom).ok_or(error)?;
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let length = dx.hypot(dy);
+        if length < TOLERANCE {
+            return Err(error.into());
+        }
+        let along = |p: [f64; 3], q: [f64; 3]| ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / length;
+        if along(c, a).abs() > 0.025 || along(d, b).abs() > 0.025 {
+            return Err("The straight bevel has different upper and lower edge lengths".into());
+        }
+        let side = (dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / length;
+        if side.abs() < TOLERANCE {
+            return Err(error.into());
+        }
+        op.settings.path = if side > 0. { vec![a, b] } else { vec![b, a] };
+        op.settings.chamfer_width = Some(side.abs());
+        op.depth = z_top - z_bottom;
+    } else {
+        rings.sort_by(|a, b| b[0][2].total_cmp(&a[0][2]));
+        let [upper, lower] = rings.as_slice() else {
+            return Err(error.into());
+        };
+        let z_top = upper[0][2];
+        let z_bottom = lower[0][2];
+        let depth = z_top - z_bottom;
+        if depth <= TOLERANCE
+            || upper.len() + lower.len() > 2000
+            || upper.iter().any(|q| (q[2] - z_top).abs() > 1e-6)
+            || lower.iter().any(|q| (q[2] - z_bottom).abs() > 1e-6)
+        {
+            return Err(error.into());
+        }
+        let outside = signed_area(upper).abs() < signed_area(lower).abs();
+        let width = if let (Some((a, r1)), Some((b, r2))) = (circle(upper), circle(lower)) {
+            if (a[0] - b[0]).hypot(a[1] - b[1]) > TOLERANCE {
+                return Err(error.into());
+            }
+            (r1 - r2).abs()
+        } else {
+            let width = depth / angle.to_radians().tan();
+            let predicted = crate::contour::offset(upper, true, width, !outside)?;
+            let contains = |a: &[[f64; 3]], b: &[[f64; 3]]| {
+                a.iter().all(|q| {
+                    (0..b.len()).any(|i| {
+                        crate::planar::distance([q[0], q[1]], b[i], b[(i + 1) % b.len()]) <= 0.025
+                    })
+                })
+            };
+            if !contains(lower, &predicted) || !contains(&predicted, lower) {
+                return Err(error.into());
+            }
+            width
+        };
+        op.settings.path = upper.iter().map(|p| [p[0], p[1], z_top]).collect();
+        op.settings.closed = true;
+        op.settings.outside = outside;
+        op.settings.chamfer_width = Some(width);
+        op.depth = depth;
+    }
+    op.settings.chamfer_angle = op
+        .settings
+        .chamfer_width
+        .map(|width| (op.depth / width).atan().to_degrees());
+    op.settings.chamfer_auto_depth = true;
+    crate::machining::link(&mut op, part);
+    Ok((op, faces.into_iter().collect()))
+}
+
 pub fn pick_feature(
     project: &Project,
     origin: [f64; 3],

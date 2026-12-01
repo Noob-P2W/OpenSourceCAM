@@ -34,6 +34,150 @@ fn ring(radius: f64, z: f64) -> Vec<[f64; 3]> {
     }
     points
 }
+
+fn chamfered_blank() -> Project {
+    use opensourcecam::import::{Geometry, Mesh, Part, SourceFormat, Units};
+    let mut p = job();
+    // Closed annulus with a 1 mm x 45 degree chamfer and 6 mm through bore.
+    let profile = [(14., -2.), (4., -2.), (3., -3.), (3., -8.), (14., -8.)];
+    let n = 64;
+    let vertices = profile
+        .into_iter()
+        .flat_map(|(r, z)| {
+            (0..n).map(move |i| {
+                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                [25. + r * a.cos(), 20. + r * a.sin(), z]
+            })
+        })
+        .collect();
+    let mut triangles = Vec::new();
+    for level in 0..profile.len() as u32 {
+        let next = (level + 1) % profile.len() as u32;
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b, c, d) = (level * n + i, level * n + j, next * n + i, next * n + j);
+            triangles.extend([[a, b, d], [a, d, c]]);
+        }
+    }
+    p.part = Some(Part {
+        geometry: std::sync::Arc::new(Geometry {
+            source_name: "chamfer.obj".into(),
+            format: SourceFormat::Obj,
+            mesh: Mesh {
+                vertices,
+                triangles,
+            },
+            removed_degenerate_triangles: 0,
+            bodies: vec![],
+            cad_source: None,
+        }),
+        units: Units::Millimetres,
+        offset: [0.; 3],
+        rotation: [0.; 3],
+        visible: true,
+    });
+    p
+}
+
+#[test]
+fn direct_chamfer_face_pick_resolves_measured_cone_and_cut_depth() {
+    let mut p = chamfered_blank();
+    let result = commands::geometry_query(
+        &p,
+        commands::GeometryQuery::ChamferFaceDraft {
+            origin: [28.5, 20., 10.],
+            direction: [0., 0., -1.],
+        },
+    )
+    .unwrap();
+    let fill: Vec<[[f64; 3]; 3]> =
+        serde_json::from_value(result["selection"]["fill"].clone()).unwrap();
+    assert!(!fill.is_empty());
+    assert!(fill
+        .iter()
+        .all(|triangle| triangle.iter().any(|point| point[2] == -2.)));
+    let mut draft: opensourcecam::model::Operation =
+        serde_json::from_value(result["draft"].clone())
+            .unwrap_or_else(|_| panic!("{}", result["unavailable"]));
+    assert!(draft.settings.chamfer_auto_depth);
+    assert!((draft.settings.chamfer_width.unwrap() - 1.).abs() < 1e-8);
+    assert!((draft.settings.chamfer_angle.unwrap() - 45.).abs() < 1e-8);
+    draft.tool_id = Some(2);
+    draft.settings.precleared = true;
+    p.operations = vec![draft];
+    let path = cam::generate(&p).unwrap();
+    assert!((path.moves.iter().map(|m| m.to.z).fold(0., f64::min) + 3.1).abs() < 1e-7);
+    p.tool_library.tools[1]
+        .geometry
+        .insert("included_angle".into(), 60.);
+    assert!(cam::generate(&p)
+        .unwrap_err()
+        .contains("matching the measured chamfer angle"));
+}
+
+#[test]
+fn linked_planar_finish_reaches_the_chamfer_rim_after_facing() {
+    let mut p = chamfered_blank();
+    let result = commands::geometry_query(
+        &p,
+        commands::GeometryQuery::SmoothFaceDraft {
+            origin: [35., 20., 10.],
+            direction: [0., 0., -1.],
+            roughing: false,
+        },
+    )
+    .unwrap();
+    let mut finish: opensourcecam::model::Operation = serde_json::from_value(result).unwrap();
+    finish.settings.step_down = Some(0.5);
+    p.operations = vec![finish.clone()];
+    assert!(cam::generate(&p).unwrap_err().contains("Remaining stock"));
+    let mut facing = commands::operation_template(&p, Strategy::Facing);
+    facing.settings.axial_allowance = 0.4;
+    p.operations = vec![facing, finish];
+    let path = cam::generate(&p).unwrap();
+    assert!(path.moves.iter().any(|m| m.operation == 1
+        && m.motion == Motion::Cut
+        && opensourcecam::planar::distance(
+            [29.05, 20.],
+            [m.from.x, m.from.y, m.from.z],
+            [m.to.x, m.to.y, m.to.z]
+        ) < 0.7));
+}
+
+#[test]
+fn selected_clearing_ramps_at_overridden_angle_and_feed() {
+    let mut p = job();
+    let mut rough = commands::operation_template(&p, Strategy::AreaRough);
+    rough.settings.path = vec![
+        [10., 10., -1.],
+        [65., 10., -1.],
+        [65., 55., -1.],
+        [10., 55., -1.],
+    ];
+    rough.settings.closed = true;
+    rough.settings.entry = opensourcecam::operation::Entry::Ramp;
+    rough.settings.ramp_angle = Some(1.);
+    rough.settings.ramp_feed = Some(85.);
+    rough.settings.rapid_lift = Some(opensourcecam::operation::RapidLift::Automatic);
+    p.operations = vec![rough];
+    let path = cam::generate(&p).unwrap();
+    let mut ramps = 0;
+    for m in &path.moves {
+        if m.motion == Motion::Cut && m.from.z > m.to.z + 1e-8 {
+            let xy = (m.to.x - m.from.x).hypot(m.to.y - m.from.y);
+            assert!((m.from.z - m.to.z).atan2(xy).to_degrees() <= 1. + 1e-6 && m.feed <= 85.);
+            ramps += 1;
+        }
+        if m.motion == Motion::Rapid && (m.to.x != m.from.x || m.to.y != m.from.y) {
+            assert_eq!(m.from.z, m.to.z);
+        }
+    }
+    assert!(ramps > 0);
+    assert!(!path
+        .moves
+        .iter()
+        .any(|m| m.motion == Motion::Plunge && m.to.z < -1e-8));
+}
 #[test]
 fn a_chamfered_slot_is_two_standard_operations_with_measured_chamfer() {
     let mut p = job();
