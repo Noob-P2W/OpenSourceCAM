@@ -355,6 +355,10 @@ pub enum GeometryQuery {
         origin: [f64; 3],
         direction: [f64; 3],
     },
+    OutsideBoundaryDraft {
+        origin: [f64; 3],
+        direction: [f64; 3],
+    },
     ChainDraft {
         origin: [f64; 3],
         direction: [f64; 3],
@@ -408,9 +412,10 @@ fn planar_face_operation(
     part: &crate::import::Part,
     face: &crate::faces::Face,
     strategy: crate::model::Strategy,
+    underside: bool,
 ) -> Result<crate::model::Operation, String> {
     use crate::model::Strategy;
-    if !face.horizontal {
+    if !face.horizontal && !underside {
         return Err("Select an upward horizontal planar target face".into());
     }
     let mut loops = crate::faces::boundary_loops(face)?;
@@ -439,9 +444,48 @@ fn planar_face_operation(
             return Err("Select an upward horizontal planar target face".into());
         }
         op.depth = -z;
-        op.settings.outside_floor = true;
+        op.settings.outside_floor = !underside;
+        op.settings.outside = underside;
     }
     op.settings.closed = true;
+    op.settings.height_offset = Some(0.);
+    crate::machining::link(&mut op, part);
+    Ok(op)
+}
+
+fn outside_boundary_operation(
+    project: &Project,
+    part: &crate::import::Part,
+    face: &crate::faces::Face,
+) -> Result<crate::model::Operation, String> {
+    use crate::{faces, model::Strategy};
+    if face.normal[2] < -1. + 1e-8 {
+        return planar_face_operation(project, part, face, Strategy::StockRough, true);
+    }
+    if face.horizontal {
+        return Err("Select an exterior wall or the horizontal underside of the part".into());
+    }
+    let &[a, b] = face
+        .segments
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|[a, b]| (a[2] - b[2]).abs() <= 1e-6)
+        .min_by(|[a, _], [b, _]| a[2].total_cmp(&b[2]))
+        .ok_or(
+            "This wall has no horizontal boundary. Pick the underside or a closed boundary chain",
+        )?;
+    let origin = std::array::from_fn(|i| (a[i] + b[i]) / 2. + face.normal[i] * 0.00005);
+    let direction = face.normal.map(|n| -n);
+    let (path, closed) = faces::machining_edges(part, origin, direction, false, Some(0.0001))?;
+    if !closed || !faces::waste_side(part, origin, direction, &path, true)? {
+        return Err("Select a wall whose lower edge forms a closed exterior boundary".into());
+    }
+    let mut op = operation_template(project, Strategy::StockRough);
+    op.depth = -path[0][2];
+    op.settings.path = path;
+    op.settings.closed = true;
+    op.settings.outside = true;
     op.settings.height_offset = Some(0.);
     crate::machining::link(&mut op, part);
     Ok(op)
@@ -567,19 +611,24 @@ pub fn geometry_query(project: &Project, query: GeometryQuery) -> Result<Value, 
             crate::machining::link(&mut op, part);
             Ok(json!(op))
         }
-        GeometryQuery::OutsideFaceDraft { origin, direction } => {
+        request @ (GeometryQuery::OutsideFaceDraft { origin, direction }
+        | GeometryQuery::OutsideBoundaryDraft { origin, direction }) => {
             let face = crate::faces::pick(part, origin, direction)?;
-            Ok(
-                match planar_face_operation(
+            let draft = if matches!(request, GeometryQuery::OutsideBoundaryDraft { .. }) {
+                outside_boundary_operation(project, part, &face)
+            } else {
+                planar_face_operation(
                     project,
                     part,
                     &face,
                     crate::model::Strategy::StockRough,
-                ) {
-                    Ok(op) => json!({"draft":op,"selection":face}),
-                    Err(error) => json!({"selection":face,"unavailable":error}),
-                },
-            )
+                    false,
+                )
+            };
+            Ok(match draft {
+                Ok(op) => json!({"draft":op,"selection":face}),
+                Err(error) => json!({"selection":face,"unavailable":error}),
+            })
         }
         GeometryQuery::SmoothFaceDraft {
             origin,
@@ -596,6 +645,7 @@ pub fn geometry_query(project: &Project, query: GeometryQuery) -> Result<Value, 
                 } else {
                     crate::model::Strategy::SurfaceSmooth
                 },
+                false,
             )?))
         }
         GeometryQuery::Faces => Ok(json!(crate::faces::list(part)?)),

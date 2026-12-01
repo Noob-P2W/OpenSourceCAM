@@ -470,9 +470,11 @@ G1 posts sample it at the operation chord tolerance.
 
 ## Planar outside clearing and automatic calculation
 
-Outside clearing defaults to picking an upward horizontal model face as the
-roughing floor. Its measured height supplies the bottom Z across stock-connected
-regions. Positive tip offsets and axial allowance leave stock above the face.
+Outside clearing opens with the geometry choices visible. Exterior wall or
+underside retains a closed outside contour and takes bottom Z from the wall's
+lower edge or the horizontal underside. Bottom view is available while picking.
+Horizontal floor takes bottom Z from an upward-facing model surface across
+stock-connected regions. Positive tip offsets and axial allowance leave stock above the face.
 Each stepdown protects model material above the cutting plane. Boundary chain
 selection uses a closed exterior contour as a retained island. Clearing uses
 vector offsets with round joins in regions reachable from outside the stock. Dense projections

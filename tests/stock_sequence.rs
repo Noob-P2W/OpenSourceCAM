@@ -540,6 +540,34 @@ fn outside_face_pick_clears_the_floor_and_preserves_the_raised_step() {
     let wall = pick([0., 20., -4.], [1., 0., 0.]);
     assert!(wall["unavailable"].is_string());
     assert!(wall["draft"].is_null());
+    for (origin, direction) in [
+        ([0., 20., -4.], [1., 0., 0.]),
+        ([20., 20., -12.], [0., 0., 1.]),
+    ] {
+        let value = commands::geometry_query(
+            &p,
+            commands::GeometryQuery::OutsideBoundaryDraft { origin, direction },
+        )
+        .unwrap();
+        let op: Operation =
+            serde_json::from_value(value["draft"].clone()).unwrap_or_else(|_| panic!("{value}"));
+        assert_eq!(op.depth, 8.);
+        assert!(op.settings.closed && !op.settings.outside_floor);
+        let mut job = p.clone();
+        job.operations = vec![op];
+        let path = cam::generate(&job).unwrap();
+        let sim = stock::preview(&job, &path, 1., 50, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            sim.heights[20 * 50 + 4],
+            -8.,
+            "Exterior stock reaches the underside"
+        );
+        assert_eq!(
+            sim.heights[20 * 50 + 20],
+            0.,
+            "Exterior clearing retains the part footprint"
+        );
+    }
     let mut op: Operation =
         serde_json::from_value(pick([20., 20., 10.], [0., 0., -1.])["draft"].clone()).unwrap();
     assert_eq!(op.strategy, Strategy::StockRough);

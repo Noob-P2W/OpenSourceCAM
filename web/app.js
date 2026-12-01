@@ -341,7 +341,7 @@ let pendingFeaturePick=null;
 let inspectSerial=0;
 function clearGeometrySelection(){inspectSerial++;hoverEpoch++;hoverSelection=null;$('canvas').dataset.hoverSelection='false';geometryState.face=null;geometryState.feature=null;geometryState.exterior=false;geometryState.selectedFeature=null;geometryState.selectedEntry=null;highlight=null;$('features').querySelectorAll('[aria-pressed=true]').forEach(b=>b.setAttribute('aria-pressed','false'));$('feature-tags').querySelectorAll('[aria-pressed=true]').forEach(b=>b.setAttribute('aria-pressed','false'));draw()}
 let pickCancel=null,hoverEpoch=0;
-function cancelPicking(){document.body.dataset.geometryPicking='false';document.body.dataset.edgePicking='false';if(viewport.controls.clampingStock){viewport.controls.clampingStock=false;viewport.scene=null;}pickCancel=null;$('pick-face').textContent='Cancel selection';pendingFeaturePick=null;viewport.onPick=null;viewport.onHover=null;hoverEpoch++;hoverSelection=null;$('canvas').dataset.hoverSelection='false';if($('pick-finish'))$('pick-finish').hidden=true;$('pick-face').hidden=true;$('selection-hint').hidden=true;draw()}
+function cancelPicking(){document.body.dataset.geometryPicking='false';document.body.dataset.edgePicking='false';if(viewport.controls.clampingStock){viewport.controls.clampingStock=false;viewport.scene=null;}pickCancel=null;$('pick-face').textContent='Cancel selection';pendingFeaturePick=null;viewport.onPick=null;viewport.onHover=null;hoverEpoch++;hoverSelection=null;$('canvas').dataset.hoverSelection='false';if($('pick-finish'))$('pick-finish').hidden=true;if($('pick-underside'))$('pick-underside').hidden=true;$('pick-face').hidden=true;$('selection-hint').hidden=true;draw()}
 function beginPick(callback,label='Pick a face on the model',onCancel=null,preview=null){inspectSerial++;document.body.dataset.geometryPicking='true';pickCancel=onCancel;shell.hideBrowser();sceneUI?.close();
  shell.close('operation-dialog');$('show-simulation').checked=false;clearStockRequests();
  $('pick-face').hidden=false;$('selection-hint').hidden=false;$('selection-hint').textContent=label;$('selection-hint').dataset.unavailable='false';
@@ -360,12 +360,13 @@ async function geometryDraft(strategy,index){
 }
 async function pickOperation(strategy,commit,edgeMode='boundary'){
  const outsideFace=strategy==='stock_rough'&&edgeMode==='face';
- pendingFeaturePick=outsideFace?null:{strategy,commit};let chainDraft=null;
+ const outsideBoundary=strategy==='stock_rough'&&edgeMode==='exterior';
+ pendingFeaturePick=outsideFace||outsideBoundary?null:{strategy,commit};let chainDraft=null;
  const edgeSelection=draft=>({outline:[],segments:[...draft.settings.path.slice(1).flatMap((p,i)=>[draft.settings.path[i],p]),...(draft.settings.closed?[draft.settings.path.at(-1),draft.settings.path[0]]:[])],fill:[]});
  const edgeStrategies=['trace','engrave','chamfer','inside_profile','outside_profile','stock_rough'];
  const query=async(ray,extend=false)=>{
-  if(outsideFace){
-   const result=await engineCall('geometry',{data:{action:'outside_face_draft',...ray}});
+  if(outsideFace||outsideBoundary){
+   const result=await engineCall('geometry',{data:{action:outsideBoundary?'outside_boundary_draft':'outside_face_draft',...ray}});
    if(result.unavailable)result.selection.unavailable=result.unavailable;
    return result;
   }
@@ -383,8 +384,16 @@ async function pickOperation(strategy,commit,edgeMode='boundary'){
   const feature=await engineCall('geometry',{data:{action:'pick_feature',...ray}});return {draft:await engineCall('geometry',{data:{action:'feature_geometry',feature,strategy}}),selection:featureHighlight(feature)};
  };
  const connected=edgeStrategies.includes(strategy)&&edgeMode==='connected';document.body.dataset.edgePicking=String(edgeStrategies.includes(strategy));
- const hint=outsideFace?'Select a horizontal face as the roughing floor':connected?'Select connected edges, then Finish selection':edgeStrategies.includes(strategy)?'Select a highlighted edge or boundary chain':['surface_smooth','area_rough'].includes(strategy)?'Select a highlighted horizontal target face':'Select the highlighted machining feature';
+ const hint=outsideBoundary?'Select an exterior wall or the underside':outsideFace?'Select a horizontal face as the roughing floor':connected?'Select connected edges, then Finish selection':edgeStrategies.includes(strategy)?'Select a highlighted edge or boundary chain':['surface_smooth','area_rough'].includes(strategy)?'Select a highlighted horizontal target face':'Select the highlighted machining feature';
  beginPick(async ray=>{const result=await query(ray,connected);highlight=result.selection;draw();if(result.unavailable){status(result.unavailable,true);return false;}chainDraft=result.draft;if(connected){$('pick-finish').dataset.ready='true';$('pick-finish').disabled=false;return false;}await commit(result.draft);},hint,null,async ray=>(await query(ray,connected)).selection);
+ if(outsideBoundary){
+  let bottom=$('pick-underside');
+  if(!bottom){
+   bottom=document.createElement('button');bottom.id='pick-underside';bottom.textContent='Bottom view';
+   bottom.onclick=()=>viewport.setView('bottom');$('pick-face').after(bottom);
+  }
+  bottom.hidden=false;
+ }
  if(connected){let finish=$('pick-finish');if(!finish){finish=document.createElement('button');finish.id='pick-finish';finish.textContent='Finish selection';$('pick-face').after(finish);}finish.hidden=false;finish.dataset.ready='false';finish.disabled=true;finish.onclick=()=>task(async()=>{if(chainDraft){await commit(chainDraft);cancelPicking();}});}
 }
 
