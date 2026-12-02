@@ -94,7 +94,7 @@ let saveSequence=0;
 async function persist(){
  const sequence=++saveSequence,data=projectJSON();autosaved=false;$('saved').textContent='Saving…';$('saved').dataset.state='saving';
  try{await saveWorkspace(data);if(sequence!==saveSequence)return false;autosaved=!fieldsDirty&&data===projectJSON();$('saved').dataset.state=autosaved?'saved':'saving';$('saved').textContent=autosaved?'Autosaved on this device':'Saving…';return autosaved}
- catch(error){if(sequence===saveSequence){autosaved=false;$('saved').dataset.state='error';$('saved').textContent='Not saved — download a backup';status(`Autosave unavailable: ${error.message}. Download a project backup before closing.`,true)}return false}
+ catch(error){if(sequence===saveSequence){const conflict=error.name==='WorkspaceConflictError';autosaved=false;$('saved').dataset.state='error';$('saved').textContent=conflict?'Autosave conflict — download this project, then reload':'Not saved — download a backup';status(conflict?error.message:`Autosave unavailable: ${error.message}. Download a project backup before closing.`,true)}return false}
 }
 async function sessionEdit(edit){const fixedVise=edit.kind==='clamp_stock_in_vise'||edit.kind==='clamp_stock_in_vise_setup'||(edit.kind==='open_vise'&&project.workspace.find(m=>m.id===edit.id)?.frame==='machine');const fixedFace=edit.fixed??project.workspace.find(m=>m.id===edit.id)?.clamp?.fixed;const reference=workspacePreview.find(m=>m.id===edit.id);const fixedVertex=reference?.triangles[fixedFace]?.[0];const anchor=fixedVise&&fixedVertex!==undefined&&viewport.projectWorld?viewport.projectWorld(reference.vertices[fixedVertex]):null;const oldJaw=project.workspace.find(m=>m.id===edit.id)?.clamp?.closed_by||0;applyView(await call('session-edit',{edit}));if(anchor){const next=workspacePreview.find(m=>m.id===edit.id);viewport.keepPointOnScreen(next.vertices[fixedVertex],anchor)}if(['configure_vise','configure_vise_group','clamp_vise','clamp_vise_setup','clamp_stock_in_vise','clamp_stock_in_vise_setup','open_vise','add_vise_profile'].includes(edit.kind))highlight=null;if(['clamp_vise','clamp_vise_setup','clamp_stock_in_vise','clamp_stock_in_vise_setup','open_vise'].includes(edit.kind)){const preview=workspacePreview.find(m=>m.id===edit.id);if(preview){const distance=['clamp_vise','clamp_vise_setup','clamp_stock_in_vise','clamp_stock_in_vise_setup'].includes(edit.kind)?(project.workspace.find(m=>m.id===edit.id)?.clamp?.closed_by||0):-oldJaw;preview.jaw_motion={from:preview.jaw_axis.map(v=>v*distance),start:null}}}if(edit.kind==='move_operation')selected=edit.target;if(edit.kind==='duplicate_operation')selected=edit.index+1;if(edit.kind==='feature_operation')selected=project.operations.length-1;await changed(false);render()}
 function createEngine(){const engine=new Worker(new URL('./worker.js',import.meta.url),{type:'module'});
@@ -479,11 +479,22 @@ document.addEventListener('keydown',event=>{
  if(command&&key==='s')action=()=>$('save').click();
  else if(command&&key==='z')action=()=>(event.shiftKey?$('redo'):$('undo')).click();
  else if(command&&key==='y')action=()=>$('redo').click();
+ else if(event.altKey&&(key==='arrowup'||key==='arrowdown')){
+  const row=event.target.closest('#operations [data-operation-index]');
+  const index=row?Number(row.dataset.operationIndex):selected;
+  if(!project?.operations[index])return;
+  event.preventDefault();
+  const target=index+(key==='arrowup'?-1:1);
+  if(!project.operations[target])return;
+  action=async()=>{
+   let moved=false;
+   await task(async()=>{await sessionEdit({kind:'move_operation',index,target});moved=true});
+   $('operations').querySelector(`[data-operation-index="${moved?target:index}"] .op`)?.focus();
+  };
+ }
  else if(project.operations[selected]){
   if(command&&key==='d')action=()=>task(()=>sessionEdit({kind:'duplicate_operation',index:selected}));
   else if(key==='delete')action=()=>task(()=>sessionEdit({kind:'delete_operation',index:selected}));
-  else if(event.altKey&&key==='arrowup'&&selected>0)action=()=>task(()=>sessionEdit({kind:'move_operation',index:selected,target:selected-1}));
-  else if(event.altKey&&key==='arrowdown'&&selected<project.operations.length-1)action=()=>task(()=>sessionEdit({kind:'move_operation',index:selected,target:selected+1}));
   else if(key==='f2')action=()=>{shell.openOperation(selected)};
  }
  if(action){event.preventDefault();action()}

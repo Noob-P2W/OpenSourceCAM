@@ -131,6 +131,73 @@ fn ramp_roughs_then_finishes_with_real_xyz_and_safe_travel() {
 }
 
 #[test]
+fn parallel_finish_caps_downward_z_feed_in_generated_and_posted_moves() {
+    let mut p = plan(false);
+    let cutting_feed = 600.;
+    let plunge_feed = 60.;
+    p.operations[1].settings.feed = Some(cutting_feed);
+    p.operations[1].settings.plunge = Some(plunge_feed);
+    p.post.motion_output = Some(post::MotionOutput::Linear);
+
+    let path = cam::generate(&p).unwrap();
+    let mut descending = 0;
+    for m in path
+        .moves
+        .iter()
+        .filter(|m| m.operation == 1 && m.motion == Motion::Cut)
+    {
+        let dz = m.from.z - m.to.z;
+        if dz > 0.01 {
+            descending += 1;
+            assert!(m.feed * dz / m.from.distance(m.to) <= plunge_feed + 1e-8);
+        }
+    }
+    assert!(
+        descending > 0,
+        "wedge must exercise descending finishing moves"
+    );
+
+    // Reconstruct the controller's linear moves from the rounded XYZ/F words.
+    let nc = post::gcode(&p).unwrap();
+    let mut position = [0_f64; 3];
+    let mut finishing = false;
+    let mut posted_descending = 0;
+    for line in nc.lines() {
+        if line.starts_with("(Operation 2:") {
+            finishing = true;
+        }
+        let mut words = line.split_whitespace();
+        let kind = words.next();
+        if !matches!(kind, Some("G0" | "G1")) {
+            continue;
+        }
+        let mut end = position;
+        let mut feed = 0.;
+        for word in words {
+            match &word[..1] {
+                "X" => end[0] = word[1..].parse().unwrap(),
+                "Y" => end[1] = word[1..].parse().unwrap(),
+                "Z" => end[2] = word[1..].parse().unwrap(),
+                "F" => feed = word[1..].parse().unwrap(),
+                _ => {}
+            }
+        }
+        let dz = position[2] - end[2];
+        let xy = (position[0] - end[0]).hypot(position[1] - end[1]);
+        if finishing && kind == Some("G1") && dz > 0.01 && xy > 0.01 {
+            posted_descending += 1;
+            let axial = feed * dz / xy.hypot(dz);
+            assert!(
+                axial <= plunge_feed + 0.1,
+                "rounded finishing move exceeds plunge feed: {line}, axial {axial}"
+            );
+        }
+        position = end;
+    }
+    assert!(posted_descending > 0);
+}
+
+#[test]
 fn rejects_missing_roughing_open_mesh_stale_model_and_invalid_grid() {
     let p = plan(false);
     let mut bad = p.clone();

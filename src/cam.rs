@@ -81,6 +81,19 @@ pub struct Toolpath {
     pub estimated_seconds: f64,
 }
 
+impl Toolpath {
+    /// Mark operations that contribute at least one programmed feed move.
+    pub(crate) fn cutting_operations(&self, operation_count: usize) -> Vec<bool> {
+        let mut cutting = vec![false; operation_count];
+        for movement in &self.moves {
+            if matches!(movement.motion, Motion::Cut | Motion::Plunge) {
+                cutting[movement.operation] = true;
+            }
+        }
+        cutting
+    }
+}
+
 struct Builder {
     path: Toolpath,
     position: Point3,
@@ -876,7 +889,9 @@ fn validate_geometry(
                 project.stock.thickness,
             )?;
             let clearance = op.settings.clearance.unwrap_or(project.clearance);
-            if op.settings.retract.unwrap_or(clearance) > clearance {
+            // The legacy retract value is only a drilling R plane. Milling
+            // retracts use the clearance and stock-aware travel rules.
+            if op.strategy.is_drilling() && op.settings.retract.is_some_and(|r| r > clearance) {
                 return Err("Retract height cannot exceed operation clearance height".into());
             }
             if op.strategy.is_drilling()
@@ -1294,7 +1309,8 @@ fn generate_inner(
                 let first = row[0];
                 b.enter(first.x, first.y, first.z)?;
                 for end in &row[1..] {
-                    b.cut(end.x, end.y, end.z)?;
+                    // A finishing pass can descend steeply even after entering at plunge feed.
+                    b.feed_cut(end.x, end.y, end.z)?;
                 }
             }
             b.retract()?;

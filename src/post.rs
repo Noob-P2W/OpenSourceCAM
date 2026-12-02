@@ -181,9 +181,39 @@ pub fn checked_path(project: &Project) -> Result<crate::cam::Toolpath, String> {
             project.process.label()
         ));
     }
-    let path = checked_geometry_path(project)?;
+    let path = generate(project)?;
     validate_tool_changes(project)?;
-    validate_manual_routes(project, &path)?;
+    // A configured station replaces the original positioning moves. Check
+    // only the executed route, not a direct rapid removed by the post.
+    if manual(project)
+        || project.machine.as_ref().is_some_and(|m| {
+            m.tool_changer.mode == crate::machine::ChangeMode::MillingAtc
+                && m.tool_changer.manual_position.is_some()
+        })
+    {
+        let machine = project
+            .machine
+            .as_ref()
+            .ok_or("Tool changes need a machine setup")?;
+        let station = machine
+            .tool_changer
+            .manual_position
+            .ok_or("Configure a manual tool-change position in Setup / Machine")?;
+        if station[2] < project.travel_clearance() {
+            return Err("Manual tool-change Z must be at or above setup travel clearance".into());
+        }
+        let executed = decorate_playback(project, path.clone(), false)?;
+        for movement in &executed.moves {
+            machine.check_point(movement.from)?;
+            machine.check_point(movement.to)?;
+            if !matches!(movement.motion, Motion::ToolChange { .. }) {
+                machine.check_move(movement)?;
+            }
+        }
+        crate::collision::check(project, &executed)?;
+    } else {
+        crate::collision::check(project, &path)?;
+    }
     Ok(path)
 }
 
@@ -289,9 +319,10 @@ fn change_entry(moves: &[Move], index: usize, clearance: f64) -> (usize, Point3)
     (index, first.from)
 }
 
-fn change_route(start: Point3, entry: Point3, station: Point3, z: f64) -> [Point3; 6] {
+fn change_route(start: Point3, entry: Point3, station: Point3, z: f64) -> [Point3; 7] {
     [
         start,
+        Point3 { z, ..start },
         Point3 {
             z: station.z,
             ..start
@@ -301,74 +332,6 @@ fn change_route(start: Point3, entry: Point3, station: Point3, z: f64) -> [Point
         Point3 { z, ..entry },
         entry,
     ]
-}
-
-fn validate_manual_routes(project: &Project, path: &crate::cam::Toolpath) -> Result<(), String> {
-    if !manual(project)
-        && !project.machine.as_ref().is_some_and(|m| {
-            m.tool_changer.mode == crate::machine::ChangeMode::MillingAtc
-                && m.tool_changer.manual_position.is_some()
-        })
-    {
-        return Ok(());
-    }
-    let machine = project
-        .machine
-        .as_ref()
-        .ok_or("Manual changes need a machine setup")?;
-    let p = machine
-        .tool_changer
-        .manual_position
-        .ok_or("Configure a manual tool-change position in Setup / Machine")?;
-    let position = Point3 {
-        x: p[0],
-        y: p[1],
-        z: p[2],
-    };
-    if position.z < project.travel_clearance() {
-        return Err("Manual tool-change Z must be at or above setup travel clearance".into());
-    }
-    let mut routes = crate::cam::Toolpath {
-        arcs: Vec::new(),
-        moves: Vec::new(),
-        cut_length: 0.,
-        rapid_length: 0.,
-        estimated_seconds: 0.,
-    };
-    let mut last = None;
-    let mut previous_index = None;
-    for (index, movement) in path.moves.iter().enumerate() {
-        let id = project
-            .library_tool(Some(&project.operations[movement.operation]))?
-            .map(|t| t.id);
-        if id != last && previous_index.is_some() {
-            let clearance = project.travel_clearance();
-            let (_, entry) = change_entry(&path.moves, index, clearance);
-            let route = change_route(movement.from, entry, position, clearance);
-            let old = previous_index.unwrap_or(movement.operation);
-            for (leg, pair) in route.windows(2).enumerate() {
-                let (from, to) = (pair[0], pair[1]);
-                let operation = if leg < 2 { old } else { movement.operation };
-                if from.distance(to) <= 1e-9 {
-                    continue;
-                }
-                let m = Move {
-                    from,
-                    to,
-                    motion: Motion::Rapid,
-                    feed: machine.rapid_feed,
-                    operation,
-                };
-                machine.check_point(from)?;
-                machine.check_point(to)?;
-                machine.check_move(&m)?;
-                routes.moves.push(m);
-            }
-        }
-        last = id;
-        previous_index = Some(movement.operation);
-    }
-    crate::collision::check(project, &routes)
 }
 
 /// Metric, absolute G-code. Regenerates and preflights current project data.
@@ -416,6 +379,17 @@ pub fn gcode(project: &Project) -> Result<String, String> {
         );
     }
     writeln!(output, "(Project: {})", comment(&project.name)).unwrap();
+    let cutting = path.cutting_operations(project.operations.len());
+    for (index, operation) in project.operations.iter().enumerate() {
+        if operation.enabled && !cutting[index] {
+            writeln!(
+                output,
+                "(Skipped operation {}: no cutting moves)",
+                index + 1
+            )
+            .unwrap();
+        }
+    }
     output.push_str("G21\nG90\nG17\n");
     output.push_str(project.post.arc_center_mode());
     output.push_str("G94\nG40\nG49\nG80\n");
@@ -957,8 +931,9 @@ fn decorate_playback(
                     path.moves.push(movement);
                     Ok(())
                 };
-                push(route[0], route[1], old, Motion::Rapid)?;
-                push(route[1], route[2], old, Motion::Rapid)?;
+                for pair in route[..4].windows(2) {
+                    push(pair[0], pair[1], old, Motion::Rapid)?;
+                }
                 push(
                     station,
                     station,
@@ -968,7 +943,7 @@ fn decorate_playback(
                         route_known: configured.is_some(),
                     },
                 )?;
-                for pair in route[2..].windows(2) {
+                for pair in route[3..].windows(2) {
                     push(pair[0], pair[1], m.operation, Motion::Rapid)?;
                 }
             }

@@ -109,9 +109,28 @@ fn machine_limits_reject_overrides_and_axis_specific_feed_excesses() {
     p.tool_library.tools[0].clockwise = true;
     p.operations[0].settings.spindle_rpm = Some(200000);
     assert!(post::gcode(&p).is_err());
-    p.operations[0].settings.spindle_rpm = None;
-    p.operations[0].settings.retract = Some(100.0);
-    assert!(cam::generate(&p).unwrap_err().contains("Retract"));
+}
+
+#[test]
+fn legacy_milling_retract_overrides_do_not_change_nc_or_block_export() {
+    // Exercise both the numeric and chain-based milling validators.
+    for chain in [false, true] {
+        let mut p = job();
+        if chain {
+            p.operations[0].strategy = Strategy::OutsideProfile;
+            p.operations[0].settings.path = vec![[20., 20., 0.], [45., 20., 0.]];
+        }
+        let expected = post::gcode(&p).unwrap();
+        for legacy_retract in [1.0, 4.0, 6.0] {
+            p.operations[0].settings.retract = Some(legacy_retract);
+            let restored = Project::from_json(&serde_json::to_vec(&p).unwrap()).unwrap();
+            assert_eq!(
+                restored.operations[0].settings.retract,
+                Some(legacy_retract)
+            );
+            assert_eq!(post::gcode(&restored).unwrap(), expected);
+        }
+    }
 }
 
 #[test]

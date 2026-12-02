@@ -72,6 +72,18 @@ try{
  await limit.getByRole('button',{name:'Open settings',exact:true}).click();
  const field=page.locator('#active-machine-dialog').getByLabel('axis max X · mm',{exact:true});
  await field.waitFor();assert.match(await field.getAttribute('class'),/issue-setting/);
+
+ const noCut=structuredClone(project);
+ const pocket={...noCut.operations[0],name:'Shallow pocket',strategy:'pocket',x:20,y:18,width:25,height:20,depth:1};
+ const face={...pocket,name:'Face 2 mm',strategy:'facing',x:0,y:0,width:noCut.stock.width,height:noCut.stock.height,depth:2};
+ noCut.operations=[face,pocket];
+ await openProject(noCut);
+ await ribbon(page,'Actions','Generate paths');
+ await page.locator('#status').filter({hasText:'Paths generated for inspection'}).waitFor();
+ await issues.getByText('Enabled operation produced no cutting moves',{exact:true}).waitFor();
+ await ribbon(page,'Actions','Post / export');
+ await page.locator('#nc-preview').click();
+ await page.locator('#nc-code').filter({hasText:'Skipped operation 2: no cutting moves'}).waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS: issues, collision focus with collapsed panels at phone/tablet/desktop sizes, return to finding, review confirmation, export preflight and linked settings');
 }finally{await browser.close()}

@@ -26,7 +26,7 @@ This is an implementation inventory, not a release promise or certification.
 | Stock fitting and workholding | Supported | Modal Setup: rectangular/round physical stock, XYZ stock/part orientation and offsets, shape-preserving fit, configurable example vise/backing and imported fixture transforms |
 | Feature recognition | Selected stored plane respected | Face list/camera picking, explicit side-face setup, recognition at the selected XY level, linked operation targets, persistent candidate list and on-model highlights; unsupported/open-mesh diagnostics |
 | Editing / undo history | Native implementation | Rust Session, bounded undo/redo and worker cancellation that preserves both stacks |
-| Autosave / recovery | Native save protections | IndexedDB current/previous autosave, legacy migration and draft recovery |
+| Autosave / recovery | Native save protections | IndexedDB current/previous autosave, legacy migration and draft recovery, with stale-tab overwrite protection |
 | Install/offline updates | Native packages | Service worker, version display and update prompt |
 | Controller streaming | Not implemented | Not implemented |
 

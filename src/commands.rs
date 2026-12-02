@@ -922,6 +922,38 @@ mod tests {
         assert_eq!(data, before);
     }
     #[test]
+    fn enabled_pocket_above_the_faced_surface_is_reported_as_no_cut() {
+        use crate::model::Strategy;
+        let mut p = Project {
+            part: None,
+            ..Project::default()
+        };
+        let mut pocket = p.operations[0].clone();
+        pocket.depth = 1.;
+        let mut face = pocket.clone();
+        face.strategy = Strategy::Facing;
+        face.name = "Face 2 mm".into();
+        face.x = 0.;
+        face.y = 0.;
+        face.width = p.stock.width;
+        face.height = p.stock.height;
+        face.depth = 2.;
+        let mut disabled = pocket.clone();
+        disabled.enabled = false;
+        p.operations = vec![face, pocket, disabled];
+
+        let review = execute_project(&p, Command::Review).unwrap();
+        let moves = review["moves"].as_array().unwrap();
+        assert!(!moves.is_empty());
+        assert!(moves.iter().all(|m| m["operation"] == 0));
+        let issues = review["issues"].as_array().unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["id"], "no_cutting_moves:1");
+        assert_eq!(issues[0]["severity"], "warning");
+        assert_eq!(issues[0]["target"]["index"], 1);
+    }
+
+    #[test]
     fn browser_export_matches_native_and_rejects_invalid_paths() {
         let p = Project::default();
         assert_eq!(

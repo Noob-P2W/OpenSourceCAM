@@ -402,6 +402,32 @@ pub(crate) fn path(project: &Project, path: &Toolpath) -> Vec<Issue> {
     if let Err(error) = crate::post::validate_tool_changes(project) {
         result.push(describe(project, error, None));
     }
+    for (index, (op, cutting)) in project
+        .operations
+        .iter()
+        .zip(path.cutting_operations(project.operations.len()))
+        .enumerate()
+    {
+        if op.enabled && !cutting {
+            result.push(Issue {
+                id: format!("no_cutting_moves:{index}"),
+                title: "Enabled operation produced no cutting moves",
+                detail: format!(
+                    "Operation {} ({}) has no cutting moves in the generated program.",
+                    index + 1,
+                    op.name
+                ),
+                remedy: "Review its target depth and the material already removed by earlier operations.",
+                severity: "warning",
+                target: Target::Operation {
+                    index,
+                    tab: "geometry",
+                    field: "depth",
+                },
+                location: None,
+            });
+        }
+    }
     result.sort_by(|a, b| {
         a.location
             .as_ref()

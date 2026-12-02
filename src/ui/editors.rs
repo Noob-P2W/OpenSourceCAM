@@ -461,6 +461,9 @@ fn operation_form(ui: &mut egui::Ui, op: &mut Operation, tab: usize, project: &P
                         ui.selectable_value(&mut op.strategy, s, s.label());
                     }
                 });
+            if before.is_drilling() != op.strategy.is_drilling() {
+                op.settings.retract = None;
+            }
             if before != op.strategy && op.strategy == Strategy::Drill {
                 op.settings.radial_allowance = 0.0;
                 op.settings.axial_allowance = 0.0;
@@ -495,14 +498,17 @@ fn operation_form(ui: &mut egui::Ui, op: &mut Operation, tab: usize, project: &P
                 project.clearance,
                 "mm",
             );
-            optional(
-                ui,
-                "Override peck retract height",
-                &mut op.settings.retract,
-                op.settings.clearance.unwrap_or(project.clearance),
-                "mm",
-            );
-            ui.label("Stock top / Z zero = 0. Positive depth cuts downward. Inter-operation and ATC clearance uses the highest enabled clearance. Peck retract must not exceed this operation's clearance. No drill-point or breakthrough allowance is inferred.");
+            if op.strategy.is_drilling() {
+                optional(
+                    ui,
+                    "Override drilling R plane",
+                    &mut op.settings.retract,
+                    op.settings.clearance.unwrap_or(project.clearance),
+                    "mm",
+                );
+                ui.label("The R plane must not exceed the operation clearance. No drill-point or breakthrough allowance is inferred.");
+            }
+            ui.label("Stock top / Z zero = 0. Positive depth cuts downward. Inter-operation and ATC clearance uses the highest enabled clearance.");
         }
         3 => {
             optional(

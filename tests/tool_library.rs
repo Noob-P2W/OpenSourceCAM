@@ -478,3 +478,52 @@ fn preview_exposes_every_positive_linear_geometry_dimension() {
         }
     }
 }
+
+#[test]
+fn export_checks_the_station_detour_not_the_replaced_direct_rapid() {
+    use opensourcecam::{
+        import::{import_bytes, Units},
+        workspace::{ModelKind, WorkspaceModel},
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let mut p = two_tools();
+    let mut first = LibraryTool::new(1, 1, ToolKind::Drill);
+    first.post = p.tool_library.tools[0].post.clone();
+    p.tool_library.tools[0] = first;
+    p.post.processor = post::PostProcessor::Mach3;
+    for (op, x) in p.operations.iter_mut().zip([20., 90.]) {
+        op.strategy = Strategy::DrillOnce;
+        op.x = x;
+        op.y = 30.;
+        op.depth = 2.;
+    }
+    let changer = &mut p.machine.as_mut().unwrap().tool_changer;
+    changer.manual_position = Some([90., 45., 50.]);
+    changer.controller_managed = true;
+    let cube = b"v 0 0 0\nv 4 0 0\nv 4 4 0\nv 0 4 0\nv 0 0 4\nv 4 0 4\nv 4 4 4\nv 0 4 4\nf 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\nf 4 5 8\n";
+    let fixture = import_bytes(
+        std::path::Path::new("midpoint.obj"),
+        Units::Millimetres,
+        cube,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    p.workspace
+        .push(WorkspaceModel::new(1, ModelKind::Fixture, fixture));
+
+    for mode in [ChangeMode::Manual, ChangeMode::MillingAtc] {
+        p.machine.as_mut().unwrap().tool_changer.mode = mode;
+        p.workspace[0].part.offset = [53., 28., 4.];
+        assert!(post::checked_geometry_path(&p)
+            .unwrap_err()
+            .contains("contacts fixture"));
+        let code = post::gcode(&p).unwrap();
+        assert!(code.contains("G0 Z50.0000\nG0 X90.0000 Y45.0000"));
+        assert!(code.contains("G0 Z5.0000\nG0 X90.0000 Y30.0000"));
+
+        // The return along X90 at Z5 is actually emitted, and must be checked.
+        p.workspace[0].part.offset = [88., 35., 4.];
+        assert!(post::gcode(&p).unwrap_err().contains("contacts fixture"));
+    }
+}

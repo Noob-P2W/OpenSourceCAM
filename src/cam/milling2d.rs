@@ -767,9 +767,6 @@ pub(super) fn validate(p: &Project, op: &Operation, index: usize) -> Result<(), 
         return Err("Invalid operation heights or center".into());
     }
     let clearance = op.settings.clearance.unwrap_or(p.clearance);
-    if op.settings.retract.unwrap_or(clearance) > clearance {
-        return Err("Retract height cannot exceed clearance".into());
-    }
     let effective_top = if matches!(op.strategy, Strategy::Slot | Strategy::SmoothRough) {
         material_top(p, index)
     } else {
