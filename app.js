@@ -142,10 +142,10 @@ function selectOperation(index,event={}){
 let timelinePath,timelineOperation;
 function updateTimeline(){
  if(timelinePath===path)return;timelinePath=path;timelineOperation=undefined;const stops=[];
- if(!path?.seconds){$('progress').style.background='';return;}
+ if(!path?.seconds){$('progress').style.backgroundImage='';return;}
  let blocks=[];for(const m of path.moves){let b=blocks.at(-1);if(!b||b.operation!==m.operation){b={operation:m.operation,start:m.start_seconds,end:m.end_seconds};blocks.push(b);}else b.end=m.end_seconds;}
  for(const b of blocks){if(b.end<=b.start)continue;const color=operationColor(project.operations[b.operation]?.strategy),start=b.start/path.seconds*100,end=b.end/path.seconds*100;stops.push(`${color} ${start}%`);if(b!==blocks.at(-1))stops.push(`${color} calc(${end}% - 1px)`,`#fff calc(${end}% - 1px)`,`#fff ${end}%`);else stops.push(`${color} ${end}%`);}
- $('progress').style.background=`linear-gradient(to right,${stops.join(',')})`;
+ $('progress').style.backgroundImage=`linear-gradient(to right,${stops.join(',')})`;
 }
 function render(){if(!project)return;selected=Math.max(0,Math.min(selected,project.operations.length-1));$('title').textContent=project.name;$('title').title=project.name;renderSetup();renderExtras();refreshEditor();shell?.render();sceneUI?.render();draw()}
 async function adopt(p){project=p;serializedProject=null;selected=0;await changed();render()}
@@ -190,8 +190,8 @@ function draw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=
 function paint(){updateTimeline();
  if(!project)return;
 const visibleProgress=diagnosticLocation?currentProgress()*100:$('show-simulation').checked&&simulation&&path?simulation.summary.progress*100:Number($('progress').value);
-$('simulation-off').hidden=!($('show-simulation').checked||playing||simulation);$('simulation-off').disabled=busy;$('simulation-off-menu').disabled=busy||!($('show-simulation').checked||playing||simulation);
-$('canvas').dataset.stockProgress=$('show-simulation').checked&&simulation?String(simulation.summary.progress*100):'';if(path)$('playback-clock').textContent=`${formatTime(visibleProgress/100*path.seconds)} / ${formatTime(path.seconds)}`;
+$('simulation-off').hidden=!($('show-simulation').checked||simulation);$('simulation-off').disabled=busy;$('simulation-off-menu').disabled=busy||!($('show-simulation').checked||playing||simulation);
+$('canvas').dataset.stockProgress=$('show-simulation').checked&&simulation?String(simulation.summary.progress*100):'';$('playback-clock').textContent=path?`${formatTime(visibleProgress/100*path.seconds)} / ${formatTime(path.seconds)}`:'No paths yet';
 const result=viewport.draw(project,workspacePreview,path,visibleProgress,$('show-simulation').checked?simulation:null,diagnosticHighlight||hoverSelection||highlight,$('wireframe').checked,$('show-stock').checked,$('selected-path').checked?selectedOperations():null,$('show-tool').checked?playbackTool:null);
  if(result&&timelineOperation!==result.timelineOperation){timelineOperation=result.timelineOperation;$('progress').dataset.operation=timelineOperation??'';$('progress').title=timelineOperation==null?'Path playback':`${timelineOperation+1}. ${project.operations[timelineOperation]?.name||'Operation'}`;}
  positionFeatureTags(result);
@@ -274,11 +274,22 @@ function pumpStockPreview(){
  }).catch(error=>{if(request.epoch===stockEpoch){clearStockRequests();pausePlayback();status(`Stock playback paused: ${error.message}`,true)}}).finally(()=>{stockRequest=false;pumpStockPreview()});
 }
 // Keep fractional playback state outside the slider: range inputs round to their step.
+const playButton=$('play'),playLabel=playButton.querySelector('span'),playIcon=playButton.querySelector('use');
+function setPlaybackButton(active){
+ playLabel.textContent=active?'Pause paths':'Play paths';
+ playIcon.setAttribute('href',`./assets/commands.svg#ui-${active?'pause':'play'}`);
+ playButton.setAttribute('aria-pressed',String(active));
+}
+const stockSettings=$('playback-stock-settings'),stockDialog=$('stock-simulation-dialog');
+stockSettings.onclick=()=>{
+ shell.open(stockDialog.id);
+ stockDialog.addEventListener('close',()=>{if(stockSettings.getClientRects().length)stockSettings.focus({preventScroll:true})},{once:true});
+};
 function pausePlayback(){
  playing=false;
  if(playbackFrame!==null)cancelAnimationFrame(playbackFrame);
  playbackFrame=null;
- $('play').textContent='Play paths';$('play').setAttribute('aria-pressed','false');
+ setPlaybackButton(false);
 }
 $('playback-speed').onchange=()=>{lastPlaybackTime=performance.now()};
 function formatTime(seconds){const n=Math.floor(seconds);return `${Math.floor(n/3600)}:${String(Math.floor(n/60)%60).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`}
@@ -305,7 +316,7 @@ $('play').onclick=()=>{
  const restart=playbackProgress>=100;
  if(restart)playbackProgress=0;
  $('progress').value=playbackProgress;requestStockPreview(restart);lastPlaybackTime=performance.now();playing=true;
- $('play').textContent='Pause paths';$('play').setAttribute('aria-pressed','true');
+ setPlaybackButton(true);
  draw();playbackFrame=requestAnimationFrame(playbackTick);
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pausePlayback()});
