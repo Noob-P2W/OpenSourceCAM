@@ -1,0 +1,16 @@
+Command: node web/geometry-smoke.mjs
+PASS: 390px direct Face→pick→settings, separate full-model survey, shaded selection, tool-first drafts, library filters, simulation detail and stale setup rejection
+Geometry failure status: Paths generated for inspection · 1 issue(s)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.waitFor: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator('#stock-playback-state').filter({ hasText: '128 cells' }) to be visible
+
+    at /home/runner/work/OpenSourceCAM/OpenSourceCAM/web/geometry-smoke.mjs:34:305 {
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.5
