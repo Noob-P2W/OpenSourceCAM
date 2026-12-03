@@ -204,7 +204,17 @@ export class Viewport {
    this.three.render(items,{width:w,height:h,dpr,center,depth,up,scale,pan:this.pan,radius,dark:this.controls.dark});canvas.dataset.renderer='webgl';canvas.dataset.engine='three';canvas.dataset.geometryUploads=String(this.three.uploads);canvas.dataset.geometryCacheHits=String(this.three.hits);canvas.dataset.geometryBytes=String(this.three.cacheBytes);
   }else if(this.ctx){
    const ctx=this.ctx;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=this.controls.dark?'#0e171f':'#f2f5f6';ctx.fillRect(0,0,w,h);const faces=[];
-   const drawLine=item=>{const line=new Path2D();let count=item.count;if(item.moveEnds)count=this.pathCount(item,completed);for(let i=0;i<count;i+=2){const a=projectPoint(Array.from(item.data.subarray(i*6,i*6+3))),b=projectPoint(Array.from(item.data.subarray((i+1)*6,(i+1)*6+3)));line.moveTo(a[0],a[1]);line.lineTo(b[0],b[1])}ctx.strokeStyle=`rgb(${this.pathColor(item).map(v=>Math.round(v*255)).join(',')})`;ctx.globalAlpha=item.rapid?.45:1;ctx.stroke(line);ctx.globalAlpha=1};
+   // Project every preview segment without temporary arrays per endpoint. The
+   // software renderer still draws every segment; geometry and playback stay exact.
+   const originX=canvas.clientWidth/2+this.pan[0],originY=canvas.clientHeight/2+this.pan[1];
+   const drawLine=item=>{const line=new Path2D();const count=item.moveEnds?this.pathCount(item,completed):item.count;const points=item.data;
+    for(let i=0;i<count*6;i+=6){
+     const x=points[i]-center[0],y=points[i+1]-center[1],z=points[i+2]-center[2];
+     const px=originX+(x*right[0]+y*right[1]+z*right[2])*scale,py=originY-(x*up[0]+y*up[1]+z*up[2])*scale;
+     if(i%12===0)line.moveTo(px,py);else line.lineTo(px,py);
+    }
+    ctx.strokeStyle=`rgb(${this.pathColor(item).map(v=>Math.round(v*255)).join(',')})`;ctx.globalAlpha=item.rapid?.45:1;ctx.stroke(line);ctx.globalAlpha=1;
+   };
    if(visible.includes(this.gridLines))drawLine(this.gridLines);
    for(const item of visible){if(item.lines)continue;const motion=jawOffset(item);const stride=1;for(let i=0;i<item.count;i+=3*stride){const p=[0,1,2].map(j=>projectPoint(Array.from(item.data.subarray((i+j)*6,(i+j)*6+3),(v,k)=>v+motion[k])));faces.push({p,color:(highlight?.component&&highlight.component.model===item.model&&(highlight.component.body===undefined||highlight.component.body===item.body)||highlight?.movingModel===item.model&&item.moving)?[1,.7,.28]:item.color,reference:item.reference,z:p.reduce((n,v)=>n+v[2],0)/3})}}
    if(tool)for(const item of this.toolBuffers)for(let i=0;i<item.count;i+=3){const p=[0,1,2].map(j=>projectPoint(Array.from(item.data.subarray((i+j)*6,(i+j)*6+3),(v,k)=>v+cursor[k])));faces.push({p,color:toolColor(item),z:p.reduce((n,v)=>n+v[2],0)/3,tool:true})}
