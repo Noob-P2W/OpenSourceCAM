@@ -242,3 +242,8 @@ body[data-issues=true] #inspector>.context-heading,body[data-issues=true] #selec
  .playback-dock>summary{min-height:32px}
  .playback-controls{max-height:22dvh;overflow-y:auto;align-items:start}
 }
+
+/* Keep selection feedback above the controls without moving the canvas. */
+#viewport-notice{position:relative;z-index:3;flex:none}
+#viewport-notice .workspace-alert{position:absolute;inset:auto 8px 8px auto;max-width:min(650px,calc(100% - 16px));pointer-events:none}
+#viewport-notice .workspace-alert button{pointer-events:auto}

@@ -14,7 +14,11 @@ try{
   const stableCanvas=await page.locator('#canvas').boundingBox();
   const unavailable=await page.locator('#canvas').evaluate(c=>{const p=c.camViewport.projectWorld([6,6,0]),r=c.getBoundingClientRect();return{x:p[0]+r.left,y:p[1]+r.top}});
   await page.mouse.move(unavailable.x,unavailable.y);await page.locator('#selection-hint[data-unavailable=true]').filter({hasText:'top allowance'}).waitFor();
-  assert.equal(await page.locator('#canvas').getAttribute('data-hover-selection'),'true');assert.deepEqual(await page.locator('#canvas').boundingBox(),stableCanvas,'Unavailable-face feedback must not shift the canvas under the pointer');await page.mouse.click(unavailable.x,unavailable.y);await page.locator('#status').filter({hasText:'No facing stock'}).waitFor();assert.equal(await page.locator('#pick-face').isVisible(),true);await page.locator('#pick-face').click();await closeDialogs(page);
+  assert.equal(await page.locator('#canvas').getAttribute('data-hover-selection'),'true');assert.deepEqual(await page.locator('#canvas').boundingBox(),stableCanvas,'Unavailable-face feedback must not shift the canvas under the pointer');await page.mouse.click(unavailable.x,unavailable.y);await page.locator('#status').filter({hasText:'No facing stock'}).waitFor();const warning=page.locator('#viewport-notice .workspace-alert').filter({hasText:'No facing stock'});await warning.waitFor();
+  const noticeBounds=await warning.boundingBox(),cancelBounds=await page.locator('#pick-face').boundingBox();
+  assert.ok(noticeBounds.y+noticeBounds.height<=cancelBounds.y,'The warning stays clear of Cancel selection');
+  assert.deepEqual(await page.locator('#canvas').boundingBox(),stableCanvas,'A rejected click must not shift the canvas');
+  await page.locator('#pick-face').click();await closeDialogs(page);
 
   await section(page,'setup');await page.locator('#fit-top').fill('1');await page.locator('#fit-stock').click();await page.locator('#status').filter({hasText:'Stock fitted'}).waitFor();assert.equal(await page.getByLabel('Stock Z · mm',{exact:true}).inputValue(),'13');await closeDialogs(page);
   // No recognition, no face list, no second Face action: pick goes straight back to this draft.
