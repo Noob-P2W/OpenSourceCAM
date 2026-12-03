@@ -16,7 +16,8 @@ try{
   const seconds=await page.evaluate(()=>window.testGeneratedPath.seconds);const advance=(milliseconds,speed=1)=>milliseconds/1000/seconds*100*speed;
   const progress=async()=>Number(await page.locator('#progress').inputValue());
   const seek=async value=>{await page.locator('#progress').evaluate((input,value)=>{input.value=String(value);input.dispatchEvent(new Event('input',{bubbles:true}))},value);await page.clock.runFor(32)};
-  await page.locator('#play').click();await page.clock.runFor(500);
+  await page.locator('#play').click();
+  assert.match(await page.locator('#play use').getAttribute('href'),/#ui-pause$/);await page.clock.runFor(500);
   assert.ok(Math.abs(await progress()-advance(500))<advance(40),`Playback should advance at normal frame rates, got ${await progress()}%, expected ${advance(500)}%, duration ${seconds}s`);
   await page.locator('#play').click();const paused=await progress();await page.clock.runFor(500);assert.equal(await progress(),paused);
   await page.locator('#play').click();assert.equal(await progress(),paused,'Resume must keep the paused position');await page.clock.runFor(300);assert.ok(await progress()>paused);
@@ -26,7 +27,7 @@ try{
   // Pick two times inside the first Rust-supplied move. The cursor interpolates
   // even before a complete segment has been drawn, in GPU and software rendering.
   const firstMovePercent=await page.evaluate(()=>window.testGeneratedPath.moves[0].end_seconds/window.testGeneratedPath.seconds*100);assert.ok(firstMovePercent>0);await seek(firstMovePercent*.2);const first=await page.locator('#canvas').screenshot();await seek(firstMovePercent*.6);assert.notDeepEqual(await page.locator('#canvas').screenshot(),first,'The tool cursor must visibly move within a segment');
-  await seek(99.5);await page.locator('#play').click();await page.clock.runFor(Math.ceil(seconds*5+100));assert.equal(await progress(),100);assert.equal(await page.locator('#play').textContent(),'Play paths');
+  await seek(99.5);await page.locator('#play').click();await page.clock.runFor(Math.ceil(seconds*5+100));assert.equal(await progress(),100);assert.equal(await page.locator('#play').textContent(),'Play paths');assert.match(await page.locator('#play use').getAttribute('href'),/#ui-play$/);
   await page.locator('#play').click();assert.equal(await progress(),0,'Replay restarts a completed preview');await page.clock.runFor(150);assert.ok(await progress()>0);
   await seek(40.5);await page.locator('#play').evaluate(button=>{button.click();button.click();button.click()});await page.clock.runFor(300);assert.ok(Math.abs(await progress()-40.5-advance(300))<advance(40),'Rapid toggles must leave only one animation loop');
   // Navigation and path visibility are presentation actions, not playback controls.

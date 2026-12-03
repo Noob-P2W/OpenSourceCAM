@@ -5,6 +5,20 @@ try{for(const [width,height] of [[360,800],[390,844],[641,900],[768,1024],[1024,
  const file=page.locator('.file-menu > summary');assert.ok((await file.boundingBox()).x<80);assert.ok((await page.locator('#home-button').boundingBox()).x<180);await file.click();assert.equal(await page.locator('#save').isVisible(),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#save').isVisible(),false);
  const canvas=await page.locator('#canvas').boundingBox();assert.ok(canvas.height>height*.45);if(width>=768)assert.ok(canvas.width>width*.45);if(width<700)assert.equal(await page.locator('#browser-panel').isVisible(),false);else assert.equal(await page.locator('#browser-panel').isVisible(),true);
  await section(page,'setup');assert.equal(await page.getByLabel('Stock X · mm',{exact:true}).isVisible(),true);assert.equal(await page.locator('#fit-stock').isVisible(),true);assert.equal(await page.getByLabel('Project name',{exact:true}).isVisible(),false);await closeDialogs(page);
- await ribbon(page,'2.5D milling','Pocket');assert.equal(await page.getByLabel('depth · mm',{exact:true}).isVisible(),true);assert.equal(await page.getByLabel('Cut feed override · mm/min',{exact:true}).isVisible(),false);await page.getByRole('tab',{name:'Feeds & speeds',exact:true}).click();assert.equal(await page.getByLabel('Cut feed override · mm/min',{exact:true}).isVisible(),true);await saveOperation(page);await generate(page);await page.screenshot({path:`/tmp/cam-layout-${width}.png`});
+ await ribbon(page,'2.5D milling','Pocket');assert.equal(await page.getByLabel('depth · mm',{exact:true}).isVisible(),true);assert.equal(await page.getByLabel('Cut feed override · mm/min',{exact:true}).isVisible(),false);await page.getByRole('tab',{name:'Feeds & speeds',exact:true}).click();assert.equal(await page.getByLabel('Cut feed override · mm/min',{exact:true}).isVisible(),true);await saveOperation(page);await generate(page);
+ const playback=page.locator('.playback-dock > summary');
+ await playback.focus();await page.keyboard.press('Enter');
+ assert.equal(await page.locator('#play').isVisible(),true);
+ for(const id of ['play','progress','playback-speed','playback-stock-settings','show-simulation','show-tool']){
+  const box=await page.locator('#'+id).boundingBox();
+  assert.ok(box&&box.x>=0&&box.x+box.width<=width&&box.y+box.height<=height,`${width}px: ${id} must fit in the viewport`);
+ }
+ await page.locator('#playback-stock-settings').click();
+ assert.equal(await page.getByRole('group',{name:'Preview quality',exact:true}).isVisible(),true);
+ assert.equal(await page.locator('#simulate').isEnabled(),true);
+ await closeDialogs(page);
+ await page.waitForFunction(()=>document.activeElement?.id==='playback-stock-settings');
+ await page.screenshot({path:`/tmp/cam-layout-${width}.png`});
+ await playback.click();
  await section(page,'tools');assert.equal(await page.locator('#tool-library-dialog table').isVisible(),true);await section(page,'machines');assert.equal(await page.locator('#machine-table tr').count(),4);await closeDialogs(page);await page.setViewportSize({width:height,height:width});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await importModel(page,new URL('../examples/models/mount.stl',import.meta.url).pathname);await section(page,'setup');assert.equal(await page.locator('#fit-stock').isVisible(),true);assert.deepEqual(errors,[]);await context.close();
 }console.log('PASS: unified ribbon/tree layout, isolated operation tabs, libraries, PC/tablet viewport space, phone drawer, orientation and no overflow at six screen sizes');}finally{await browser.close()}
