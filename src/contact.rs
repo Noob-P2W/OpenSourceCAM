@@ -14,7 +14,48 @@ struct Node {
     range: std::ops::Range<usize>,
     children: Option<[usize; 2]>,
 }
+/// A horizontal line in an orthonormal XY frame. Rotate only the visited
+/// triangles, keeping one world-space hierarchy even for a fan of diameters.
+#[derive(Clone, Copy)]
+pub(crate) struct Scan {
+    pub c: f64,
+    pub s: f64,
+    pub y: f64,
+}
+impl Scan {
+    pub fn horizontal(y: f64) -> Self {
+        Self { c: 1., s: 0., y }
+    }
+    pub fn at(self, x: f64, z: f64) -> crate::cam::Point3 {
+        crate::cam::Point3 {
+            x: self.c * x - self.s * self.y,
+            y: self.s * x + self.c * self.y,
+            z,
+        }
+    }
+    fn local(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        [self.c * x + self.s * y, self.c * y - self.s * x, z]
+    }
+    // Project the whole box, not just its min/max diagonal.
+    fn bounds(self, n: &Node) -> [[f64; 3]; 2] {
+        if self.c == 1. && self.s == 0. {
+            return [n.min, n.max];
+        }
+        let [a, b] = [n.min, n.max];
+        let p = self.local(a);
+        let q = self.local(b);
+        let u = self.local([a[0], b[1], a[2]]);
+        let v = self.local([b[0], a[1], b[2]]);
+        [
+            std::array::from_fn(|i| p[i].min(q[i]).min(u[i]).min(v[i])),
+            std::array::from_fn(|i| p[i].max(q[i]).max(u[i]).max(v[i])),
+        ]
+    }
+}
 impl Contact {
+    pub(crate) fn triangles(&self) -> &[Triangle] {
+        &self.triangles
+    }
     pub fn build(part: &Part, budget: &mut Budget) -> Result<Self, String> {
         let mut this = Self {
             triangles: part
@@ -72,24 +113,27 @@ impl Contact {
     /// capsules also bound its interior, including horizontal or vertical faces.
     pub(crate) fn row_intervals(
         &self,
-        y: f64,
+        scan: Scan,
         reach: f64,
         budget: &mut Budget<'_>,
     ) -> Result<Vec<[f64; 2]>, String> {
+        let y = scan.y;
         let mut pending = vec![0];
         let mut intervals = Vec::<[f64; 2]>::new();
         while let Some(id) = pending.pop() {
             budget.tick()?;
             let node = &self.nodes[id];
-            if y + reach < node.min[1] || y - reach > node.max[1] {
+            let [min, max] = scan.bounds(node);
+            if y + reach < min[1] || y - reach > max[1] {
                 continue;
             }
             if let Some(children) = node.children {
                 pending.extend(children);
                 continue;
             }
-            for &[a, b, c] in &self.triangles[node.range.clone()] {
+            for triangle in &self.triangles[node.range.clone()] {
                 budget.tick()?;
+                let [a, b, c] = triangle.map(|p| scan.local(p));
                 let mut low = f64::INFINITY;
                 let mut high = f64::NEG_INFINITY;
                 for (u, v) in [(a, b), (b, c), (c, a)] {
@@ -121,7 +165,7 @@ impl Contact {
     pub fn height(
         &self,
         segment: [f64; 2],
-        y: f64,
+        scan: Scan,
         r: f64,
         ball: bool,
         extra: f64,
@@ -133,7 +177,8 @@ impl Contact {
         let query = Query {
             a: segment[0].min(segment[1]),
             b: segment[0].max(segment[1]),
-            y,
+            scan,
+            y: scan.y,
             r,
             ball,
             extra,
@@ -153,7 +198,8 @@ impl Contact {
     ) -> Result<(), String> {
         budget.tick()?;
         let n = &self.nodes[id];
-        let upper = q.upper(n.min, n.max);
+        let [min, max] = q.scan.bounds(n);
+        let upper = q.upper(min, max);
         if upper <= *best {
             return Ok(());
         }
@@ -166,7 +212,8 @@ impl Contact {
                 self.visit(child, q, best, budget)?;
             }
         } else {
-            for t in &self.triangles[n.range.clone()] {
+            for triangle in &self.triangles[n.range.clone()] {
+                let t = triangle.map(|p| q.scan.local(p));
                 let min =
                     std::array::from_fn(|i| t.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min));
                 let max = std::array::from_fn(|i| {
@@ -176,7 +223,7 @@ impl Contact {
                     continue;
                 }
                 if !q.ball {
-                    q.flat(*t, best, budget)?;
+                    q.flat(t, best, budget)?;
                     continue;
                 }
                 let mut poly = t.to_vec();
@@ -197,6 +244,7 @@ impl Contact {
     }
 }
 struct Query {
+    scan: Scan,
     a: f64,
     b: f64,
     y: f64,

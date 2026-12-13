@@ -24,4 +24,25 @@
 <symbol id="ui-list" viewBox="0 0 24 24"><path d="M8 5h12M8 12h12M8 19h12 M4 5h.01M4 12h.01M4 19h.01" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="ui-tool" viewBox="0 0 24 24"><path d="M8 3h8v8l-2 3v5l-2 2-2-2v-5l-2-3z M9 8l6 3m-5 3 4 2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </defs><symbol id="drill_once" viewBox="0 0 64 64"><use href="#drill"/><path d="M49 8v29m-6-7 6 8 6-8" fill="none" stroke="#087c8a" stroke-width="3"/></symbol>
+<symbol id="cross_finish" viewBox="0 0 64 64">
+ <path d="M5 34 31 16 59 29 34 49 5 34Z" fill="#c6e4ee" stroke="#47768b"/>
+ <path d="M5 34 34 49 59 29V38L34 57 5 42Z" fill="#aebfcd" stroke="#637a8d"/>
+ <g fill="none" stroke="#087fa8" stroke-width="2.2" stroke-linecap="round">
+ <path d="M11 30Q28 10 39 20L47 24Q35 13 19 34L27 38Q42 18 54 28"/>
+ <path d="M12 30Q26 23 37 44M19 25Q32 17 44 38M27 20Q40 14 51 33" stroke="#c57a23"/>
+ </g>
+</symbol>
+<symbol id="radial_finish" viewBox="0 0 64 64">
+ <path d="M5 37Q6 16 32 11Q58 16 59 37V43C58 60 6 60 5 43Z" fill="#eed3e2" stroke="#93647d"/>
+ <ellipse cx="32" cy="37" rx="27" ry="13" fill="#bd89a7"/>
+ <path d="M5 37Q32 0 59 37M12 46Q32 -4 52 28M52 46Q32 -4 12 28M32 50V15" fill="none" stroke="#872e60" stroke-width="2"/>
+ <circle cx="32" cy="18" r="3" fill="#ffb446"/>
+</symbol>
+<symbol id="waterline_finish" viewBox="0 0 64 64">
+ <path d="M6 45 18 16C19 7 45 7 46 16L58 45C56 60 8 60 6 45Z" fill="#c8daf5" stroke="#5d7598"/>
+ <g fill="none" stroke="#365abd" stroke-width="2">
+ <ellipse cx="32" cy="16" rx="14" ry="6"/>
+ <path d="M15 23C15 34 49 34 49 23M12 30C12 43 52 43 52 30M9 37C9 51 55 51 55 37M6 44C6 60 58 60 58 44"/>
+ </g>
+</symbol>
 </svg>

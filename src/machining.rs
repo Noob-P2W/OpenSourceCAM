@@ -91,6 +91,9 @@ pub fn geometry_fingerprint(op: &Operation) -> String {
         Strategy::Chamfer => 18,
         Strategy::SurfaceSmooth => 19,
         Strategy::AreaRough => 20,
+        Strategy::CrossFinish => 21,
+        Strategy::RadialFinish => 22,
+        Strategy::WaterlineFinish => 23,
     }]);
     for v in [op.x, op.y, op.width, op.height] {
         hash.number(v);
@@ -173,6 +176,8 @@ pub struct PlanOptions {
     pub cavities: bool,
     pub replace_operations: bool,
     pub fit_stock: bool,
+    pub surface_finish: Strategy,
+    pub surface_angle: Option<f64>,
 }
 impl Default for PlanOptions {
     fn default() -> Self {
@@ -185,6 +190,8 @@ impl Default for PlanOptions {
             cavities: true,
             replace_operations: false,
             fit_stock: true,
+            surface_finish: Strategy::ParallelFinish,
+            surface_angle: None,
         }
     }
 }

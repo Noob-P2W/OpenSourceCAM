@@ -50,13 +50,59 @@ at each layer. A conservatively dilated target heightfield protects the complete
 cutter footprint and every cell edge. Offset spacing bounds diagonal as well as
 straight-pass separation. Rings wrap around protected islands. Connected contours
 use checked links at cutting depth; disconnected regions retract to clearance.
-Finishing remains a separate parallel strategy.
+The finishing cycle runs as a separate operation.
 
 These are conventional offset paths. Entries and links can cut full-width slots;
 there is no constant-engagement or adaptive-feed guarantee. Ball-tool roughing uses
 a conservative cylindrical footprint; subsequent finishing removes that remaining
 stock. Grid step and allowances determine retained material and faceting. The
 existing 262,144-cell surface grid, 50-million-work and 200,000-move limits remain.
+
+## 3D surface finishing
+
+Import a closed workpiece, check Setup and select a center-cutting flat or ball
+end mill. **3D milling → Rough + finish…** pairs 3D offset clearing with one of
+the following cycles. Each is also available on the ribbon for an existing job.
+Use **Passes** to adjust the pattern and stock allowance. Regenerate and inspect
+the paths after every change.
+
+| Cycle | Useful for | Controls |
+| --- | --- | --- |
+| Parallel finishing | Shallow slopes and elongated features | Pass angle and stepover |
+| Crosshatch finishing | Curvature in two directions | First angle and stepover. The second sweep is perpendicular |
+| Radial finishing | Domes and round bosses | Starting angle and outer spacing. Diameters pass through the center of the model's XY bounding box |
+| Waterline finishing | Steep sides, islands and accessible internal walls | Maximum vertical layer spacing, milling direction and ramp limits |
+
+Angles run counterclockwise from work X, from −360° to 360°. Forward and reverse
+refer to the pass direction in that rotated frame. Alternate reverses successive
+rows. Radial passes cover half a revolution because every pass spans a diameter.
+The angular increment bounds arc spacing at the projected outer reach, so passes
+are denser near the center. The three scanning cycles default to a 12.5% stepover
+and cap it at 50% of cutter diameter. **Heights & accuracy** controls local
+surface sampling and contact tolerance. Both ends of a linear span clear the
+computed swept envelope. Conservative spans may bridge small depressions.
+Stepover and sampling determine residual stock together with the mesh and tool.
+
+Waterline starts below the highest model point and divides the depth into equal
+levels down to the operation floor, adjusted for axial stock and rounding.
+Maximum layer spacing defaults to 0.2 mm and is capped by the tool step down.
+At each level, projected material above the tip is offset for the cutter and
+radial stock. A ball mill uses nested cylindrical bounds with 8 to 512 radial
+bands. Decreasing layer spacing also refines the ball approximation. Offsets
+include a 0.012 mm radial reserve for clipping and rounding. Each loop has a
+separate entry. If a direct entry cannot be verified, the tool ramps down from
+stock top along the loop before making a full level pass. Very short loops can
+exceed the ramp limit. Add a scanning cycle to finish shallow areas and flats.
+
+The earlier enabled 3D clearing operation must reach the finish depth. The
+planner checks its axial and radial allowances against the finish tool's step
+down and radius. This check alone does not establish uniform engagement,
+especially when changing cutters. Review residual stock, overrun beyond the
+blank, clamps, tool reach and NC output. All cycles use a fixed +Z tool axis and
+the entire linked model. Undercuts and hidden regions need another setup.
+The engine rejects excessive work, including over 100,000 finishing spans per
+operation or over 2,000 waterline levels. Split the job or increase spacing if
+needed. The sampled stock display cannot certify a gouge-free result.
 
 ## Tools and simulation
 

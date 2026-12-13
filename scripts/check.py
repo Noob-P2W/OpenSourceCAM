@@ -68,6 +68,7 @@ def web():
         run('node', 'web/playback-smoke.mjs', env=env)
         run('node', 'web/moving-tool-smoke.mjs', env=env)
         run('node', 'web/machining-smoke.mjs', env=env)
+        run('node', 'web/surface-strategies-smoke.mjs', env=env)
         run('node', 'web/editor-smoke.mjs', env=env)
         run('node', 'web/cancel-smoke.mjs', env=env)
         run('node', 'web/reliability.mjs', env=env)

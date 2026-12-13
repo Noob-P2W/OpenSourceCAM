@@ -266,7 +266,7 @@ pub fn operation_template(
             op.width = s.width.min(s.height) * 0.5;
             op.height = op.width;
         }
-        Strategy::Facing | Strategy::SurfaceRough | Strategy::ParallelFinish => {
+        s_kind if s_kind == Strategy::Facing || s_kind.is_surface() => {
             op.x = 0.;
             op.y = 0.;
             op.width = s.width;
@@ -283,7 +283,7 @@ pub fn operation_template(
                     .part
                     .as_ref()
                     .map_or(s.thickness, |part| -part.bounds().min[2]);
-                op.settings.surface_step = Some(0.5);
+                crate::surface::defaults(&mut op);
                 if let Some(part) = &p.part {
                     crate::machining::link(&mut op, part)
                 }
@@ -873,7 +873,7 @@ pub fn operation_defaults(
         .unwrap_or_else(|| crate::operation::inferred_milling_mode(op, spin));
 
     Ok(
-        json!({"milling_mode":milling_mode,"chamfer_tip_depth":crate::operation::chamfer_tip_depth(project,op).ok(),"feed":inherited_feed,"plunge":inherited_plunge,"spindle_rpm":tool.spindle_rpm,"step_down":tool.step_down,"step_over_percent":tool.step_over*100.,"finish_feed":op.settings.feed.unwrap_or(inherited_feed),"clearance":project.clearance,"retract":clearance,"start_depth":0.,"surface_step":0.5,"path_tolerance":0.01,"peck_clearance":0.254,"pitch":record.filter(|r|r.kind==crate::tool_library::ToolKind::ThreadMill).map(|r|r.dimension("thread_pitch")),"thread_depth":0.3,"chamfer_width":0.3,"taper_angle":0.,"v_width":record.filter(|r|r.kind==crate::tool_library::ToolKind::ChamferMill).map(|r|r.dimension("tip_diameter")+2.*(op.depth-op.settings.axial_allowance)*(r.dimension("included_angle").to_radians()/2.).tan()),"tool_name":tool.name,"preset_name":record.and_then(|r|r.preset(op.preset_id).ok()).map(|p|p.name.clone())}),
+        json!({"milling_mode":milling_mode,"chamfer_tip_depth":crate::operation::chamfer_tip_depth(project,op).ok(),"feed":inherited_feed,"plunge":inherited_plunge,"spindle_rpm":tool.spindle_rpm,"step_down":tool.step_down,"step_over_percent":tool.step_over*100.,"finish_feed":op.settings.feed.unwrap_or(inherited_feed),"clearance":project.clearance,"retract":clearance,"start_depth":0.,"surface_step":if op.strategy == crate::model::Strategy::WaterlineFinish {0.2} else {0.5},"surface_angle":0.,"path_tolerance":0.01,"peck_clearance":0.254,"pitch":record.filter(|r|r.kind==crate::tool_library::ToolKind::ThreadMill).map(|r|r.dimension("thread_pitch")),"thread_depth":0.3,"chamfer_width":0.3,"taper_angle":0.,"v_width":record.filter(|r|r.kind==crate::tool_library::ToolKind::ChamferMill).map(|r|r.dimension("tip_diameter")+2.*(op.depth-op.settings.axial_allowance)*(r.dimension("included_angle").to_radians()/2.).tan()),"tool_name":tool.name,"preset_name":record.and_then(|r|r.preset(op.preset_id).ok()).map(|p|p.name.clone())}),
     )
 }
 

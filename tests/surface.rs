@@ -425,3 +425,172 @@ fn parallel_finishing_trims_stock_margins_to_actual_tool_reach() {
         "The trimmed path must still reach the model at the programmed stepover"
     );
 }
+
+fn finish_job(strategy: Strategy, ball: bool) -> Project {
+    let mut p = wedge();
+    if ball {
+        p.tool_library.tools[0].kind = ToolKind::BallEndMill;
+    }
+    let options = PlanOptions {
+        xy_margin: 2.,
+        top_allowance: 1.,
+        backing: 1.,
+        surface_finish: strategy,
+        surface_angle: (strategy != Strategy::WaterlineFinish).then_some(31.),
+        ..Default::default()
+    };
+    let p = surface::from_stock(&p, &options, &AtomicBool::new(false))
+        .unwrap()
+        .project;
+    assert_eq!(p.operations[1].strategy, strategy);
+    assert_eq!(
+        Project::from_json(&serde_json::to_vec(&p).unwrap()).unwrap(),
+        p
+    );
+    p
+}
+
+#[test]
+fn angled_cross_and_radial_scans_follow_the_requested_geometry() {
+    use opensourcecam::operation::Raster;
+    for strategy in [
+        Strategy::ParallelFinish,
+        Strategy::CrossFinish,
+        Strategy::RadialFinish,
+    ] {
+        let mut p = finish_job(strategy, false);
+        p.operations[1].settings.raster = Raster::PositiveX;
+        let path = cam::generate(&p).unwrap();
+        let (s, c) = 31_f64.to_radians().sin_cos();
+        let mut families = [0; 2];
+        let mut diameters = Vec::new();
+        for m in path
+            .moves
+            .iter()
+            .filter(|m| m.operation == 1 && m.motion == Motion::Cut)
+        {
+            let dx = m.to.x - m.from.x;
+            let dy = m.to.y - m.from.y;
+            let len = dx.hypot(dy);
+            if len < 1e-7 {
+                continue;
+            }
+            let u = (dx * c + dy * s) / len;
+            let v = (dy * c - dx * s) / len;
+            if strategy == Strategy::RadialFinish {
+                assert!(((m.from.x - 6.) * dy - (m.from.y - 5.) * dx).abs() < 1e-7);
+                let angle = v.atan2(u);
+                if diameters
+                    .last()
+                    .is_none_or(|a: &f64| (a - angle).abs() > 1e-6)
+                {
+                    diameters.push(angle);
+                }
+            } else if (u - 1.).abs() < 1e-8 {
+                families[0] += 1;
+            } else {
+                assert!((v - 1.).abs() < 1e-8);
+                families[1] += 1;
+            }
+        }
+        if strategy == Strategy::RadialFinish {
+            assert!(diameters.len() > 40);
+            assert!(diameters[0].abs() < 1e-7);
+            assert!(diameters
+                .windows(2)
+                .all(|pair| pair[1] > pair[0] && (pair[1] - pair[0]) * 5. <= 0.250001));
+        } else {
+            assert!(families[0] > 0);
+            assert_eq!(families[1] > 0, strategy == Strategy::CrossFinish);
+        }
+    }
+}
+
+#[test]
+fn new_finishes_protect_the_inclined_face_after_nc_rounding() {
+    for strategy in [
+        Strategy::CrossFinish,
+        Strategy::RadialFinish,
+        Strategy::WaterlineFinish,
+    ] {
+        for ball in [false, true] {
+            let mut p = finish_job(strategy, ball);
+            p.operations[1].settings.axial_allowance = 0.07;
+            let path = cam::generate(&p).unwrap();
+            let mut levels = Vec::new();
+            for m in path
+                .moves
+                .iter()
+                .filter(|m| m.operation == 1 && m.motion == Motion::Cut)
+            {
+                let dz = m.from.z - m.to.z;
+                let tool = p.operation_tool(&p.operations[1]).unwrap();
+                assert!(m.feed * dz / m.from.distance(m.to) <= tool.plunge + 1e-7);
+                if strategy == Strategy::WaterlineFinish
+                    && dz.abs() < 1e-9
+                    && levels
+                        .last()
+                        .is_none_or(|z: &f64| (z - m.to.z).abs() > 1e-7)
+                {
+                    levels.push(m.to.z);
+                }
+                // Independent check in work coordinates against samples on the
+                // actual wedge, including the edges and the cutter's equator.
+                for k in 0..=8 {
+                    let t = k as f64 / 8.;
+                    let pos = |a: f64, b: f64| {
+                        ((a * 1e4).round() * (1. - t) + (b * 1e4).round() * t) / 1e4
+                    };
+                    let x = pos(m.from.x, m.to.x);
+                    let y = pos(m.from.y, m.to.y);
+                    let z = pos(m.from.z, m.to.z);
+                    for i in 0..=64 {
+                        let px = 2. + i as f64 / 8.;
+                        let d = (x - px).hypot(y - y.clamp(2., 8.));
+                        if d <= 1. {
+                            let profile = if ball { 1. - (1. - d * d).sqrt() } else { 0. };
+                            assert!(
+                                z + profile >= -5. + (px - 2.) * 0.5 + 0.07 - 1e-6,
+                                "{strategy:?} ball={ball} at {x},{y},{z}"
+                            );
+                        }
+                    }
+                }
+            }
+            if strategy == Strategy::WaterlineFinish {
+                assert_eq!(levels.len(), 30);
+                assert!(levels.windows(2).all(|z| (z[0] - z[1] - 0.2).abs() < 1e-8));
+                assert!((levels[29] + 7. - 0.07 - 0.0002).abs() < 1e-7);
+            }
+            assert!(post::gcode(&p).unwrap().contains("G1"));
+        }
+    }
+}
+
+#[test]
+fn finishing_rejects_bad_planner_inputs_missing_preparation_and_excessive_work() {
+    let mut options = PlanOptions {
+        surface_finish: Strategy::Pocket,
+        ..Default::default()
+    };
+    let cancel = AtomicBool::new(false);
+    assert!(surface::from_stock(&wedge(), &options, &cancel).is_err());
+    options.surface_finish = Strategy::CrossFinish;
+    options.surface_angle = Some(f64::NAN);
+    assert!(surface::from_stock(&wedge(), &options, &cancel).is_err());
+    for strategy in [
+        Strategy::CrossFinish,
+        Strategy::RadialFinish,
+        Strategy::WaterlineFinish,
+    ] {
+        let mut p = finish_job(strategy, false);
+        p.operations[0].enabled = false;
+        assert!(post::gcode(&p).unwrap_err().contains("earlier enabled"));
+        p.operations[0].enabled = true;
+        p.operations[1].settings.surface_angle = Some(361.);
+        assert!(cam::generate(&p).is_err());
+        p.operations[1].settings.surface_angle = None;
+        p.operations[1].settings.step_down = Some(0.001);
+        assert!(cam::generate(&p).is_err());
+    }
+}
