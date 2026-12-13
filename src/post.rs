@@ -475,6 +475,7 @@ pub fn gcode(project: &Project) -> Result<String, String> {
     let mut current_op = None;
     let mut current_tool = first_record.map(|t| t.id);
     let mut current_rpm = first_tool.spindle_rpm;
+    let mut plunge_limit = first_tool.plunge;
     let mut current_coolant = initial_coolant;
     for (mut movement_index, mut movement) in path.moves.iter().enumerate() {
         if movement_index < skip_until {
@@ -582,6 +583,7 @@ pub fn gcode(project: &Project) -> Result<String, String> {
             }
             current_tool = id;
             current_rpm = tool.spindle_rpm;
+            plunge_limit = tool.plunge;
             current_coolant = coolant;
             writeln!(
                 output,
@@ -645,43 +647,48 @@ pub fn gcode(project: &Project) -> Result<String, String> {
         } else {
             4
         };
-        match movement.motion {
-            Motion::Rapid => {
-                if (movement.from.z - movement.to.z).abs() > 1e-7 {
-                    writeln!(output, "G0 Z{:.4}", movement.to.z).unwrap();
-                } else {
-                    writeln!(
-                        output,
-                        "G0 X{:.xy_places$} Y{:.xy_places$}",
-                        movement.to.x, movement.to.y
-                    )
-                    .unwrap();
-                }
-            }
-            motion => {
-                let _ = motion;
-                let feed = movement.feed;
-                writeln!(
-                    output,
-                    "G1 X{:.xy_places$} Y{:.xy_places$} Z{:.4} F{:.4}",
-                    movement.to.x, movement.to.y, movement.to.z, feed
-                )
-                .unwrap();
-            }
-        }
         if movement.motion == Motion::Rapid {
             if (movement.from.z - movement.to.z).abs() > 1e-7 {
+                writeln!(output, "G0 Z{:.4}", movement.to.z).unwrap();
                 posted.z = round(movement.to.z, 4);
             } else {
+                writeln!(
+                    output,
+                    "G0 X{:.xy_places$} Y{:.xy_places$}",
+                    movement.to.x, movement.to.y
+                )
+                .unwrap();
                 posted.x = round(movement.to.x, xy_places);
                 posted.y = round(movement.to.y, xy_places);
             }
         } else {
-            posted = crate::cam::Point3 {
+            let end = Point3 {
                 x: round(movement.to.x, xy_places),
                 y: round(movement.to.y, xy_places),
                 z: round(movement.to.z, 4),
             };
+            let mut feed = movement.feed;
+            // A rounded span can be steeper than the planner's span, including
+            // when both XY words round to the same point. Use the actual NC start.
+            let drop = posted.z - end.z;
+            if drop > 0.
+                && (movement.motion == Motion::Plunge
+                    || project.operations[movement.operation]
+                        .strategy
+                        .is_surface_finish())
+            {
+                let limit = plunge_limit * (posted.distance(end) / drop).max(1.);
+                if round(feed, 4) > limit {
+                    feed = (limit * 10_000.).floor() / 10_000.;
+                }
+            }
+            writeln!(
+                output,
+                "G1 X{:.xy_places$} Y{:.xy_places$} Z{:.4} F{:.4}",
+                end.x, end.y, end.z, feed
+            )
+            .unwrap();
+            posted = end;
         }
     }
     writeln!(
