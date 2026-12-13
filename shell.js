@@ -18,7 +18,8 @@ export function initShell(api){
  ];
  const surfaceIds=['surface_rough',...finishes.map(([id])=>id)];
  const isSurface=id=>surfaceIds.includes(id);
- const usesAngle=id=>isSurface(id)&&!['surface_rough','waterline_finish'].includes(id);
+ const isFinish=id=>isSurface(id)&&id!=='surface_rough';
+ const usesAngle=id=>isFinish(id)&&id!=='waterline_finish';
  const finishSelect=$('plan-finish');
  for(const [id,label] of finishes)finishSelect.add(new Option(label,id));
  function showFinish(){
@@ -44,6 +45,9 @@ export function initShell(api){
  const cycleLabels={area_rough:'Model region / islands',pocket:'Rectangular pocket',circular_pocket:'Circular pocket / hole clearing',inside_profile:'2D contour (internal)',outside_profile:'2D contour (external)',smooth_rough:'Trochoidal pocket milling',stock_rough:'Outside clearing',bore:'Bore finishing',circular:'Circular milling',thread:'Thread milling',drill:'Peck drilling',drill_once:'Drilling'};
  async function changeStrategy(id){await api.task(async()=>{const old=operationDraft.op,next=await api.call('operation-draft',{strategy:id});for(const key of ['enabled','tool_id','preset_id'])next[key]=old[key];
  if(!isSurface(id)||old.name!==api.catalog().strategies.find(s=>s.id===old.strategy)?.label)next.name=old.name;
+ // The passes share the same target. Keep the requested stock and tool limits
+ // even when moving between scanning and constant-Z finishing.
+ if(isFinish(id)&&isFinish(old.strategy))for(const key of ['axial_allowance','radial_allowance','step_down','direction'])next.settings[key]=old.settings[key];
  if(usesAngle(id)&&usesAngle(old.strategy))for(const key of ['surface_angle','raster','surface_step','step_over_percent','path_tolerance'])next.settings[key]=old.settings[key];
  for(const key of ['feed','plunge','spindle_rpm','clearance','stock_clearance','rapid_lift','ramp_angle','ramp_feed','milling_mode'])next.settings[key]=old.settings[key];if(isDrilling(old.strategy)&&isDrilling(id))next.settings.retract=old.settings.retract;operationDraft.op=next;operationDraft.edgeMode=undefined;drawOperation();api.status('Cycle changed. Select its geometry and review cutting settings.')})}
  const machiningIds=new Set(['2d','3d','drilling','actions']);
