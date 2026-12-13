@@ -375,3 +375,27 @@ fn one_way_finishing_does_not_drag_backwards_across_the_finished_floor() {
         );
     }
 }
+
+#[test]
+fn atc_pause_does_not_apply_the_rapid_rate_as_a_cutting_feed() {
+    let p = Project::from_json(include_bytes!("../examples/atc-mill.cam.json")).unwrap();
+    let machine = p.machine.as_ref().unwrap();
+    assert!(machine.rapid_feed > machine.max_feed);
+    let path = PlaybackPreview::new(&p).unwrap().path;
+    let pause = path
+        .moves
+        .iter()
+        .find(|m| matches!(m.motion, Motion::ToolChange { .. }))
+        .unwrap();
+    assert_eq!(pause.seconds(), machine.tool_changer.change_seconds);
+    assert_eq!(pause.from, pause.to);
+    commands::simulate_project(&p, 1., 64).unwrap();
+    assert!(post::gcode(&p).unwrap().contains("M6"));
+
+    // A real motion with the same feed must still be rejected.
+    let mut invalid = pause.clone();
+    invalid.to.x += 1.;
+    assert!(machine.check_move(&invalid).is_err());
+    invalid.motion = Motion::Cut;
+    assert!(machine.check_move(&invalid).unwrap_err().contains("feed"));
+}

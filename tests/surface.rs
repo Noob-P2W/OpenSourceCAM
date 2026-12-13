@@ -131,8 +131,18 @@ fn ramp_roughs_then_finishes_with_real_xyz_and_safe_travel() {
 }
 
 #[test]
-fn parallel_finish_caps_downward_z_feed_in_generated_and_posted_moves() {
-    let mut p = plan(false);
+fn surface_finishes_cap_downward_z_feed_in_generated_and_posted_moves() {
+    for strategy in [
+        Strategy::ParallelFinish,
+        Strategy::CrossFinish,
+        Strategy::RadialFinish,
+        Strategy::WaterlineFinish,
+    ] {
+        check_plunge_limit(finish_job(strategy, false));
+    }
+}
+
+fn check_plunge_limit(mut p: Project) {
     let cutting_feed = 600.;
     let plunge_feed = 60.;
     p.operations[1].settings.feed = Some(cutting_feed);
@@ -147,7 +157,7 @@ fn parallel_finish_caps_downward_z_feed_in_generated_and_posted_moves() {
         .filter(|m| m.operation == 1 && m.motion == Motion::Cut)
     {
         let dz = m.from.z - m.to.z;
-        if dz > 0.01 {
+        if dz > 1e-7 {
             descending += 1;
             assert!(m.feed * dz / m.from.distance(m.to) <= plunge_feed + 1e-8);
         }
@@ -184,11 +194,11 @@ fn parallel_finish_caps_downward_z_feed_in_generated_and_posted_moves() {
         }
         let dz = position[2] - end[2];
         let xy = (position[0] - end[0]).hypot(position[1] - end[1]);
-        if finishing && kind == Some("G1") && dz > 0.01 && xy > 0.01 {
+        if finishing && kind == Some("G1") && dz > 0. {
             posted_descending += 1;
             let axial = feed * dz / xy.hypot(dz);
             assert!(
-                axial <= plunge_feed + 0.1,
+                axial <= plunge_feed + 1e-8,
                 "rounded finishing move exceeds plunge feed: {line}, axial {axial}"
             );
         }
@@ -592,5 +602,26 @@ fn finishing_rejects_bad_planner_inputs_missing_preparation_and_excessive_work()
         p.operations[1].settings.surface_angle = None;
         p.operations[1].settings.step_down = Some(0.001);
         assert!(cam::generate(&p).is_err());
+    }
+}
+
+#[test]
+fn full_turns_preserve_the_same_scan_lines_and_nc() {
+    for strategy in [
+        Strategy::ParallelFinish,
+        Strategy::CrossFinish,
+        Strategy::RadialFinish,
+    ] {
+        let mut p = finish_job(strategy, false);
+        p.operations[1].settings.surface_angle = None;
+        let reference = post::gcode(&p).unwrap();
+        for angle in [-360., 360.] {
+            p.operations[1].settings.surface_angle = Some(angle);
+            let rotated = post::gcode(&p).unwrap();
+            assert!(
+                reference == rotated,
+                "{strategy:?}, {angle} degrees changed the NC"
+            );
+        }
     }
 }

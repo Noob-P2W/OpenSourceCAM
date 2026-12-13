@@ -179,9 +179,18 @@ $('generate').onclick=()=>task(async()=>{
 });
 $('export').onclick=()=>task(async()=>{const gcode=await call('export');download(gcode,filename('.nc'));status('G-code generated from current project and downloaded')});
 $('simulate').onclick=()=>task(async()=>{if(!path?.moves.length)throw Error('Generate valid toolpaths before simulating stock.');pausePlayback();clearStockRequests();shell.close('stock-simulation-dialog');status('Simulating stock removal…');const rev=revision;const s=await call('simulate-current',{progress:currentProgress(),resolution:Number($('simulation-detail').value),budget:simulationBudget(),conservative:$('conservative-stock').checked});if(rev!==revision)return;simulation={...s,resolution:Number($('simulation-detail').value),budget:simulationBudget(),conservative:$('conservative-stock').checked};$('show-simulation').checked=true;draw();const v=s.summary;$('result').textContent=`${v.conservative?'Conservative':'Sampled'} stock removal\nRemoved: ${v.removed_volume_mm3.toFixed(1)} mm³\nRemaining: ${v.remaining_volume_mm3.toFixed(1)} mm³\nGrid: ${v.resolution.join(' × ')}\n${v.notes.join('\n')}`;status('Stock simulation complete')});
+function updateBlankInputs(){
+ for(const id of ['plan-margin','plan-top','plan-backing'])$(id).disabled=$('use-setup-stock').checked;
+}
+$('use-setup-stock').onchange=updateBlankInputs;
+updateBlankInputs();
 for(const action of ['plan','surface'])$(action).onclick=()=>task(async()=>{
-
- const options={fit_stock:!$('use-setup-stock').checked,xy_margin:$('plan-margin').valueAsNumber,top_allowance:$('plan-top').valueAsNumber,backing:$('plan-backing').valueAsNumber,replace_operations:$('replace-operations').checked,face:$('plan-face').checked,outside:$('plan-outside').checked,cavities:$('plan-cavities').checked};
+ const options={fit_stock:!$('use-setup-stock').checked,replace_operations:$('replace-operations').checked,face:$('plan-face').checked,outside:$('plan-outside').checked,cavities:$('plan-cavities').checked};
+ if(options.fit_stock){
+  options.xy_margin=$('plan-margin').valueAsNumber;
+  options.top_allowance=$('plan-top').valueAsNumber;
+  options.backing=$('plan-backing').valueAsNumber;
+ }
  if(action==='surface'){
   options.surface_finish=$('plan-finish').value;
   if(options.surface_finish!=='waterline_finish'){

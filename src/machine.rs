@@ -607,6 +607,14 @@ impl MachineSetup {
         if movement.motion == crate::cam::Motion::Rapid {
             return Ok(());
         }
+        // Playback attaches a nominal rapid rate to a stationary exchange.
+        // Its duration comes from the changer, not a feed-controlled move.
+        if let crate::cam::Motion::ToolChange { .. } = movement.motion {
+            if movement.from != movement.to {
+                return Err("Tool-change pauses must be stationary".into());
+            }
+            return self.check_point(movement.from);
+        }
         let posted_feed = format!("{:.4}", movement.feed)
             .parse::<f64>()
             .unwrap_or(f64::NAN);

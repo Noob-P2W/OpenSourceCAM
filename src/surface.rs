@@ -201,7 +201,16 @@ pub(crate) fn validate(project: &Project, index: usize) -> Result<(), String> {
 /// bound the arc spacing at the furthest reachable contact, not at the hub.
 fn scans(project: &Project, op: &Operation, spacing: f64, reach: f64) -> Result<Vec<Scan>, String> {
     use std::f64::consts::PI;
-    let angle = op.settings.surface_angle.unwrap_or(0.).to_radians();
+    // Keep exact quarter turns exact. A tiny residual component can add
+    // an entire pass when the blank width is a multiple of the stepover.
+    let degrees = op.settings.surface_angle.unwrap_or(0.).rem_euclid(360.);
+    let (sin, cos) = match degrees {
+        0. | 360. => (0., 1.),
+        90. => (1., 0.),
+        180. => (0., -1.),
+        270. => (-1., 0.),
+        _ => degrees.to_radians().sin_cos(),
+    };
     let limit = "3D finishing exceeds 10,000 rows; increase stepover or split the job";
     let mut scans = Vec::new();
     if op.strategy == Strategy::RadialFinish {
@@ -217,7 +226,8 @@ fn scans(project: &Project, op: &Operation, spacing: f64, reach: f64) -> Result<
             return Err(limit.into());
         }
         for i in 0..count {
-            let (s, c) = (angle + PI * i as f64 / count as f64).sin_cos();
+            let (u, v) = (PI * i as f64 / count as f64).sin_cos();
+            let (s, c) = (sin * v + cos * u, cos * v - sin * u);
             scans.push(Scan {
                 c,
                 s,
@@ -231,13 +241,13 @@ fn scans(project: &Project, op: &Operation, spacing: f64, reach: f64) -> Result<
             1
         };
         for k in 0..families {
-            let (s, c) = (angle + k as f64 * PI / 2.).sin_cos();
+            let (s, c) = if k == 0 { (sin, cos) } else { (cos, -sin) };
             let a = -s * project.stock.width;
             let b = c * project.stock.height;
             let low = a.min(0.) + b.min(0.);
             let width = a.abs() + b.abs();
             let count = (width / spacing).ceil().max(1.) as usize;
-            if count > 10_000 || scans.len() + count > 10_000 {
+            if count >= 10_000 - scans.len() {
                 return Err(limit.into());
             }
             for row in 0..=count {
@@ -513,5 +523,24 @@ impl Field {
             return Err("No reachable finishing passes".into());
         }
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_limit_includes_both_boundary_rows_and_both_families() {
+        let mut p = Project::default();
+        p.stock.height = 4999.;
+        p.stock.width = 4999.;
+        let op = Operation {
+            strategy: Strategy::CrossFinish,
+            ..Operation::default()
+        };
+        assert_eq!(scans(&p, &op, 1., 0.).unwrap().len(), 10_000);
+        p.stock.width += 1.;
+        assert!(scans(&p, &op, 1., 0.).is_err());
     }
 }

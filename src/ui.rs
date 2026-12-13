@@ -1501,23 +1501,21 @@ impl Workbench {
                         .map_or(self.project.tool.diameter, |t| t.diameter);
                     tool_operation = Some(movement.operation);
                 }
-                let rate = movement.feed;
-                let duration = movement.from.distance(movement.to) / rate * 60.0;
-                let fraction = ((target_seconds - elapsed) / duration).clamp(0.0, 1.0);
+                let duration = movement.seconds();
+                let fraction = if duration > 0. {
+                    ((target_seconds - elapsed) / duration).clamp(0.0, 1.0)
+                } else {
+                    1.
+                };
                 let end = p(
                     movement.from.x + (movement.to.x - movement.from.x) * fraction,
                     movement.from.y + (movement.to.y - movement.from.y) * fraction,
                     movement.from.z + (movement.to.z - movement.from.z) * fraction,
                 );
-                if index % stride == 0
-                    && (movement.motion != Motion::Rapid || self.rapids)
-                    && (!self.selected_path_only || movement.operation == self.selected)
-                {
-                    let color = match movement.motion {
-                        Motion::Rapid => RAPID,
-                        Motion::Plunge => ACCENT,
-                        Motion::Cut => CUT,
-                    };
+                if let Some(color) = preview_color(movement.motion, self.rapids).filter(|_| {
+                    index % stride == 0
+                        && (!self.selected_path_only || movement.operation == self.selected)
+                }) {
                     painter.line_segment(
                         [project(movement.from), project(end)],
                         Stroke::new(
@@ -1682,6 +1680,16 @@ impl Drop for Workbench {
     }
 }
 
+// A change consumes playback time without drawing a cutting segment.
+fn preview_color(motion: Motion, rapids: bool) -> Option<Color32> {
+    match motion {
+        Motion::Rapid => rapids.then_some(RAPID),
+        Motion::Plunge => Some(ACCENT),
+        Motion::Cut => Some(CUT),
+        Motion::ToolChange { .. } => None,
+    }
+}
+
 fn save_screenshot(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut encoder = png::Encoder::new(
@@ -1728,6 +1736,19 @@ fn metric(ui: &mut egui::Ui, label: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_change_pause_never_draws_a_cut_or_rapid() {
+        for visible in [false, true] {
+            let pause = Motion::ToolChange {
+                seconds: 5.,
+                route_known: visible,
+            };
+            assert_eq!(preview_color(pause, visible), None);
+            assert_eq!(preview_color(Motion::Rapid, visible).is_some(), visible);
+            assert_eq!(preview_color(Motion::Cut, visible), Some(CUT));
+        }
+    }
 
     fn screen_frame(
         ctx: &egui::Context,
