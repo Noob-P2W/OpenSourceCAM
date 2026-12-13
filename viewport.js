@@ -175,7 +175,19 @@ export class Viewport {
   for(const p of this.annotationPoints||[])for(let i=0;i<3;i++){bounds.min[i]=Math.min(bounds.min[i],p[i]);bounds.max[i]=Math.max(bounds.max[i],p[i])}
   const center=this.cameraFrame?.center||bounds.min.map((v,i)=>(v+bounds.max[i])/2),radius=Math.max(.001,Math.hypot(...bounds.max.map((v,i)=>v-bounds.min[i]))/2);
   const cy=Math.cos(this.yaw),sy=Math.sin(this.yaw),ce=Math.cos(this.elevation),se=Math.sin(this.elevation);const right=[-sy,cy,0],up=[-se*cy,-se*sy,ce],depth=[ce*cy,ce*sy,se];const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
-  let ex=0,ey=0;for(let mask=0;mask<8;mask++){const v=center.map((x,i)=>(mask&(1<<i)?bounds.max[i]:bounds.min[i])-x);ex=Math.max(ex,Math.abs(dot(v,right)));ey=Math.max(ey,Math.abs(dot(v,up)))}const margin=Math.min(this.annotationPoints?.length?100:40,Math.min(w,h)*0.4);if(!this.cameraFrame)this.cameraFrame={center,scale:Math.min((w-margin)/(2*Math.max(.001,ex)),(h-margin)/(2*Math.max(.001,ey)))};const scale=(this.fixedScale??this.cameraFrame.scale)*this.zoom;this.viewScale=scale;
+  let ex=0,ey=0;for(let mask=0;mask<8;mask++){const v=center.map((x,i)=>(mask&(1<<i)?bounds.max[i]:bounds.min[i])-x);ex=Math.max(ex,Math.abs(dot(v,right)));ey=Math.max(ey,Math.abs(dot(v,up)))}const margin=Math.min(this.annotationPoints?.length?100:40,Math.min(w,h)*0.4);
+  const fitScale=Math.min((w-margin)/(2*Math.max(.001,ex)),(h-margin)/(2*Math.max(.001,ey)));
+  if(!this.cameraFrame)this.cameraFrame={center,scale:fitScale};
+  else if(this.lastLayoutOrientation!==undefined&&this.layoutOrientation!==this.lastLayoutOrientation){
+   // Adapt the base scale to the rotated viewport without resetting orbit, zoom
+   // or the user's chosen framing centre. Panel toggles do not trigger this.
+   const ratio=fitScale/this.cameraFrame.scale;
+   this.cameraFrame.scale=fitScale;
+   if(this.fixedScale!==null&&this.fixedScale!==undefined)this.fixedScale*=ratio;
+   this.pan=this.pan.map(v=>v*ratio);
+  }
+  this.lastLayoutOrientation=this.layoutOrientation;
+  const scale=(this.fixedScale??this.cameraFrame.scale)*this.zoom;this.viewScale=scale;
   // Software picking also starts in front of distant references when fitting the part.
   const rayDistance=Math.max(radius*4,...[this.allBounds,this.pathBounds].filter(b=>b&&b.min.every(Number.isFinite)&&b.max.every(Number.isFinite)).map(b=>Math.hypot(...center.map((c,i)=>Math.max(Math.abs(b.min[i]-c),Math.abs(b.max[i]-c))))+radius));
   this.pickRay=(x,y)=>{const u=(x-canvas.clientWidth/2-this.pan[0])/scale,v=(canvas.clientHeight/2+this.pan[1]-y)/scale,distance=this.gl?this.three.cameraDistance:rayDistance;return {origin:center.map((c,i)=>c+u*right[i]+v*up[i]+depth[i]*distance),direction:depth.map(c=>-c)}};

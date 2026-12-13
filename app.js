@@ -180,15 +180,25 @@ $('generate').onclick=()=>task(async()=>{
 $('export').onclick=()=>task(async()=>{const gcode=await call('export');download(gcode,filename('.nc'));status('G-code generated from current project and downloaded')});
 $('simulate').onclick=()=>task(async()=>{if(!path?.moves.length)throw Error('Generate valid toolpaths before simulating stock.');pausePlayback();clearStockRequests();shell.close('stock-simulation-dialog');status('Simulating stock removal…');const rev=revision;const s=await call('simulate-current',{progress:currentProgress(),resolution:Number($('simulation-detail').value),budget:simulationBudget(),conservative:$('conservative-stock').checked});if(rev!==revision)return;simulation={...s,resolution:Number($('simulation-detail').value),budget:simulationBudget(),conservative:$('conservative-stock').checked};$('show-simulation').checked=true;draw();const v=s.summary;$('result').textContent=`${v.conservative?'Conservative':'Sampled'} stock removal\nRemoved: ${v.removed_volume_mm3.toFixed(1)} mm³\nRemaining: ${v.remaining_volume_mm3.toFixed(1)} mm³\nGrid: ${v.resolution.join(' × ')}\n${v.notes.join('\n')}`;status('Stock simulation complete')});
 for(const action of ['plan','surface'])$(action).onclick=()=>task(async()=>{
- shell.close('planning-dialog');status('Planning model-linked operations…');
+
  const options={fit_stock:!$('use-setup-stock').checked,xy_margin:$('plan-margin').valueAsNumber,top_allowance:$('plan-top').valueAsNumber,backing:$('plan-backing').valueAsNumber,replace_operations:$('replace-operations').checked,face:$('plan-face').checked,outside:$('plan-outside').checked,cavities:$('plan-cavities').checked};
+ if(action==='surface'){
+  options.surface_finish=$('plan-finish').value;
+  if(options.surface_finish!=='waterline_finish'){
+   const angle=$('plan-angle');
+   if(!angle.checkValidity()||!Number.isFinite(angle.valueAsNumber))throw Error('Enter a pass angle from −360° to 360°.');
+   options.surface_angle=angle.valueAsNumber;
+  }
+ }
  if(Object.values(options).some(v=>typeof v==='number'&&!Number.isFinite(v)))throw Error('Enter valid blank allowances before planning.');
+ shell.close('planning-dialog');status('Planning model-linked operations…');
  const planned=await call('plan-model',{planner:action,options});applyView(planned.view);selected=0;await changed(false);render();viewport.fit();$('planning-notes').textContent=planned.notes.join('\n');status('Operations planned. Generate to inspect paths.');
 });
 let drawPending=false;
 function draw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;paint()})}
 function paint(){updateTimeline();
  if(!project)return;
+ viewport.layoutOrientation=matchMedia('(orientation: landscape)').matches;
 const visibleProgress=diagnosticLocation?currentProgress()*100:$('show-simulation').checked&&simulation&&path?simulation.summary.progress*100:Number($('progress').value);
 $('simulation-off').hidden=!($('show-simulation').checked||simulation);$('simulation-off').disabled=busy;$('simulation-off-menu').disabled=busy||!($('show-simulation').checked||playing||simulation);
 $('canvas').dataset.stockProgress=$('show-simulation').checked&&simulation?String(simulation.summary.progress*100):'';$('playback-clock').textContent=path?`${formatTime(visibleProgress/100*path.seconds)} / ${formatTime(path.seconds)}`:'No paths yet';
@@ -417,7 +427,7 @@ function selectRecognized(entry,index){inspectSerial++;if(inspectionMode){inspec
  draw();status(`${featureText(entry)}${entry.machinable?'':' · inspection candidate; use a suitable 3D / dedicated strategy'}`);
  const pending=pendingFeaturePick;
  if(pending&&entry.current_orientation&&(entry.machinable||['slot','chamfer'].includes(pending.strategy))){task(async()=>{const op=await call('geometry',{data:{action:'feature_geometry',feature:entry.feature,strategy:pending.strategy}});await pending.commit(op);cancelPicking()})}
- else if(innerWidth<=700)shell.hideBrowser();
+ else if(usesBrowserDrawer())shell.hideBrowser();
 }
 function renderFeatureTree(survey){
  const container=$('features');container.replaceChildren();const tags=$('feature-tags');tags.replaceChildren();
@@ -440,7 +450,7 @@ async function recognizeAll(){
 }
 
 function sendToVise(){const vises=project.workspace.filter(m=>m.kind==='vise'),vise=vises.find(m=>m.id===viewport.fitTarget?.model)||vises[0];if(!vise)return;if(vise.vise){task(async()=>{await sessionEdit({kind:'place_example_vise',id:vise.id,spec:vise.vise});viewport.fit('all');status('Part and stock seated in the example vise.')});return}if(!vise.clamp){viseUI.open(vise.id);status('Select the jaw faces, then clamp the stock.');return}task(async()=>{await sessionEdit({kind:'clamp_stock_in_vise',id:vise.id,grip:vise.clamp.grip});viseUI.open(vise.id,false);viewport.controls.clampingStock=true;viewport.scene=null;draw();status('Part and stock seated in the vise. Stock is clamped.')})}
-function toggleInspection(on){inspectionMode=on;inspection=null;document.body.dataset.featureInspect=String(on);if(on){cancelPicking();viseUI.suspend();sceneUI.close();if(innerWidth<700)shell.hideBrowser()}else clearGeometrySelection();shell.render();draw()}
+function toggleInspection(on){inspectionMode=on;inspection=null;document.body.dataset.featureInspect=String(on);if(on){cancelPicking();viseUI.suspend();sceneUI.close();if(usesBrowserDrawer())shell.hideBrowser()}else clearGeometrySelection();shell.render();draw()}
 function featureInspection(f){return{title:(f.detail?.shape&&f.detail.shape!=='prismatic'?f.detail.shape:f.kind).replaceAll('_',' '),fields:[...(f.diameter?[['Diameter',`${f.diameter.toFixed(3)} mm`]]:[]),['Depth',`${(f.opening_z-f.bottom_z).toFixed(3)} mm`],['Opening Z',`${f.opening_z.toFixed(3)} mm`],['Bottom Z',`${f.bottom_z.toFixed(3)} mm`],['Center',f.center.map(n=>n.toFixed(3)).join(', ')+' mm']]}}
 viewport.onInspect=async (ray,pixel)=>{if(busy||!project.part)return;const rev=revision,serial=++inspectSerial;hoverSelection=null;try{
  let feature;try{feature=await engineCall('geometry',{data:{action:'pick_feature',...ray}})}catch{}
@@ -476,8 +486,9 @@ function resizeBrowser(width){const value=Math.round(Math.max(200,Math.min(bench
 browserSizer.onpointerdown=e=>{browserSizer.setPointerCapture(e.pointerId);e.preventDefault()};browserSizer.onpointermove=e=>{if(browserSizer.hasPointerCapture(e.pointerId))resizeBrowser(e.clientX-bench.getBoundingClientRect().left)};browserSizer.onpointerup=e=>browserSizer.releasePointerCapture(e.pointerId);browserSizer.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();resizeBrowser(browserPanel.clientWidth+(e.key==='ArrowRight'?20:-20))}};
 browserHead.title='Drag to move the project sidebar';
 const dock=document.createElement('button');dock.textContent='Dock';dock.hidden=true;dock.setAttribute('aria-label','Dock project sidebar');browserHead.append(dock);dock.onclick=()=>{document.body.dataset.browserFloating='false';browserPanel.style.cssText='';dock.hidden=true;draw()};
-window.addEventListener('resize',()=>{if(innerWidth<700&&document.body.dataset.browserFloating==='true')dock.click()});
-let browserDrag=null;browserHead.onpointerdown=e=>{if(innerWidth<700||e.target.closest('button')||e.button!==0)return;const r=browserPanel.getBoundingClientRect();browserDrag={dx:e.clientX-r.left,dy:e.clientY-r.top};document.body.dataset.browserFloating='true';Object.assign(browserPanel.style,{left:`${r.left}px`,top:`${r.top}px`,width:`${r.width}px`,height:`${r.height}px`});dock.hidden=false;browserHead.setPointerCapture(e.pointerId);e.preventDefault();draw()};browserHead.onpointermove=e=>{if(!browserDrag)return;browserPanel.style.left=`${Math.max(0,Math.min(innerWidth-browserPanel.offsetWidth,e.clientX-browserDrag.dx))}px`;browserPanel.style.top=`${Math.max(0,Math.min(innerHeight-80,e.clientY-browserDrag.dy))}px`};browserHead.onpointerup=e=>{browserDrag=null;if(browserHead.hasPointerCapture(e.pointerId))browserHead.releasePointerCapture(e.pointerId)};
+const usesBrowserDrawer=()=>matchMedia('(max-width: 700px), (max-width: 1099px) and (max-height: 540px)').matches;
+window.addEventListener('resize',()=>{if(usesBrowserDrawer()&&document.body.dataset.browserFloating==='true')dock.click()});
+let browserDrag=null;browserHead.onpointerdown=e=>{if(usesBrowserDrawer()||e.target.closest('button')||e.button!==0)return;const r=browserPanel.getBoundingClientRect();browserDrag={dx:e.clientX-r.left,dy:e.clientY-r.top};document.body.dataset.browserFloating='true';Object.assign(browserPanel.style,{left:`${r.left}px`,top:`${r.top}px`,width:`${r.width}px`,height:`${r.height}px`});dock.hidden=false;browserHead.setPointerCapture(e.pointerId);e.preventDefault();draw()};browserHead.onpointermove=e=>{if(!browserDrag)return;browserPanel.style.left=`${Math.max(0,Math.min(innerWidth-browserPanel.offsetWidth,e.clientX-browserDrag.dx))}px`;browserPanel.style.top=`${Math.max(0,Math.min(innerHeight-80,e.clientY-browserDrag.dy))}px`};browserHead.onpointerup=e=>{browserDrag=null;if(browserHead.hasPointerCapture(e.pointerId))browserHead.releasePointerCapture(e.pointerId)};
 function showWorkspace(){document.body.dataset.screen='workbench';try{sessionStorage.setItem('oc-screen','workbench')}catch{};draw()}
 function showHome(){$('resume-workspace').hidden=false;clearStockRequests();shell?.closeAll();document.body.dataset.screen='home';try{sessionStorage.setItem('oc-screen','home')}catch{};$('resume-name').textContent=project?`Current workspace: ${project.name}`:'';pausePlayback();window.scrollTo({top:0,behavior:'instant'})}
 function renderHome(){
