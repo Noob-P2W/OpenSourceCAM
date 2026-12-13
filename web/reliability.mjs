@@ -1,10 +1,17 @@
 import {workspace,ready,section,editOperation,saveOperation,closeDialogs,generate,inspect} from './test-ui.mjs';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
-import {cpSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {cpSync,mkdtempSync,readFileSync,writeFileSync,utimesSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 const root=mkdtempSync(`${tmpdir()}/cam-update-`);cpSync(new URL('../dist/pwa',import.meta.url),root,{recursive:true});
+// SimpleHTTPRequestHandler compares If-Modified-Since at whole-second precision.
+// Model three distinct releases even when both updates finish in the same second.
+const epoch=Math.floor(Date.now()/1000)-2;
+function stampRelease(index){
+ for(const file of ['sw.js','build.js'])utimesSync(`${root}/${file}`,epoch+index,epoch+index);
+}
+stampRelease(0);
 const server=spawn('python3',['-m','http.server','8124','--bind','127.0.0.1','--directory',root],{stdio:'ignore'});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
 try{
@@ -43,13 +50,15 @@ await page.locator('#undo').click();await equalEventually(()=>page.locator('#cou
 await page.waitForFunction(()=>document.getElementById('offline').textContent.includes('installed'));
 await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
 let sw=readFileSync(`${root}/sw.js`,'utf8');const old=await page.locator('#version').textContent();sw=sw.replace(/opensourcecam-[a-f0-9]{12}/,'opensourcecam-test-upgrade');writeFileSync(`${root}/sw.js`,sw);writeFileSync(`${root}/build.js`,"export const BUILD_ID='test-upgrade';");
+stampRelease(1);
 await page.evaluate(async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update()});await page.locator('#update').waitFor({state:'visible'});
 // A second download can supersede a worker while the update button is already shown.
 await page.evaluate(async()=>{window.firstWaiting=(await navigator.serviceWorker.getRegistration()).waiting});
 writeFileSync(`${root}/sw.js`,sw.replace('test-upgrade','test-upgrade-final'));
 writeFileSync(`${root}/build.js`,"export const BUILD_ID='test-upgrade-final';");
+stampRelease(2);
 await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration()).update()});
-await page.waitForFunction(async()=>{const reg=await navigator.serviceWorker.getRegistration();return window.firstWaiting?.state==='redundant'&&reg.waiting&&reg.waiting!==window.firstWaiting&&reg.waiting.state==='installed'&&!reg.installing});
+await page.waitForFunction(async()=>{const reg=await navigator.serviceWorker.getRegistration();return window.firstWaiting?.state==='redundant'&&reg.waiting&&reg.waiting!==window.firstWaiting&&reg.waiting.state==='installed'&&!reg.installing&&await caches.has('opensourcecam-test-upgrade-final')});
 await equalEventually(depth,4);await page.locator('#update').click();try{await page.waitForFunction(()=>document.getElementById('version')?.textContent==='Build test-upgrade-final')}catch(error){throw Error(JSON.stringify(await page.evaluate(async()=>({version:document.getElementById('version')?.textContent,status:document.getElementById('status')?.textContent,waiting:(await navigator.serviceWorker.getRegistration())?.waiting?.state,caches:await caches.keys()})))+' '+error.message)};await equalEventually(depth,4);assert.notEqual(old,await page.locator('#version').textContent());
 await context.setOffline(true);await page.reload();await page.locator('#status').filter({hasText:'Ready'}).waitFor();await equalEventually(depth,4);await generate(page);
 // Invalid drafts from older versions remain repairable; export still checks the core.
