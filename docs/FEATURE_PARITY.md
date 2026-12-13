@@ -409,7 +409,7 @@ preserves all imported workpiece triangles.
 
 
 The [milling toolpath audit](TOOLPATH_AUDIT.md) records externally referenced
-requirements and the supported contracts of all 20 current/legacy strategy IDs.
+requirements and the supported contracts of the 20 strategy IDs available at the time of that audit.
 Linked 2D offset clearing now defaults to stock-boundary machining with edge
 overrun; selected-face confinement remains an explicit option. Absolute-height
 contours honor axial stepdowns unless stock is confirmed pre-roughed. Finishing
@@ -607,3 +607,13 @@ runs its own full preflight every time.
 
 Program checks add typed entries through `src/issues.rs`. The workspace and
 diagnostic playback commands use the same issue schema.
+
+## Three-axis surface cycles
+
+Browser and shop builds expose angled parallel, crosshatch, radial and waterline
+finishing through the 3D milling ribbon, cycle editor and paired planning dialog.
+The shared Rust engine generates, simulates and posts these operations. The
+paused desktop toolbar and CLI planning shortcut retain the parallel default.
+See [surface finishing](MACHINING_WORKFLOW.md#3d-surface-finishing) for controls,
+coverage and limits. Older projects retain their zero-degree parallel passes.
+Use the updated engine to open projects containing new cycles or pass angles.

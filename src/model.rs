@@ -53,10 +53,13 @@ pub enum Strategy {
     Chamfer,
     SurfaceSmooth,
     AreaRough,
+    CrossFinish,
+    RadialFinish,
+    WaterlineFinish,
 }
 
 impl Strategy {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Pocket,
         Self::OutsideProfile,
         Self::InsideProfile,
@@ -77,6 +80,9 @@ impl Strategy {
         Self::Chamfer,
         Self::SurfaceSmooth,
         Self::AreaRough,
+        Self::CrossFinish,
+        Self::RadialFinish,
+        Self::WaterlineFinish,
     ];
 
     pub fn label(self) -> &'static str {
@@ -91,6 +97,9 @@ impl Strategy {
             Self::StockRough => "Outside clearing",
             Self::SurfaceRough => "3D offset clearing",
             Self::ParallelFinish => "Parallel finishing",
+            Self::CrossFinish => "Crosshatch finishing",
+            Self::RadialFinish => "Radial finishing",
+            Self::WaterlineFinish => "Waterline finishing",
             Self::SmoothRough => "Trochoidal pocket milling",
             Self::Slot => "Slot milling",
             Self::Trace => "Trace milling",
@@ -131,7 +140,13 @@ impl Strategy {
         matches!(self, Self::Drill | Self::DrillOnce)
     }
     pub fn is_surface(self) -> bool {
-        matches!(self, Self::SurfaceRough | Self::ParallelFinish)
+        self == Self::SurfaceRough || self.is_surface_finish()
+    }
+    pub fn is_surface_finish(self) -> bool {
+        matches!(
+            self,
+            Self::ParallelFinish | Self::CrossFinish | Self::RadialFinish | Self::WaterlineFinish
+        )
     }
 }
 

@@ -78,7 +78,14 @@ impl Clearing {
             for x in 0..nx {
                 let cx = -margin + (x as f64 + 0.5) * dx;
                 let cy = -margin + (y as f64 + 0.5) * dy;
-                heights.push(field.height([cx, cx], cy, radius, false, op, budget)?);
+                heights.push(field.height(
+                    [cx, cx],
+                    crate::contact::Scan::horizontal(cy),
+                    radius,
+                    false,
+                    op,
+                    budget,
+                )?);
             }
         }
         let spacing = (step_over / (dx.max(dy) * 2_f64.sqrt())).floor().max(1.) as usize;

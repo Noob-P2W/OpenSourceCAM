@@ -83,6 +83,11 @@ pub fn cases() -> Vec<Case> {
             let mut planned = surface::from_stock(
                 &p,
                 &PlanOptions {
+                    surface_finish: if strategy.is_surface_finish() {
+                        strategy
+                    } else {
+                        Strategy::ParallelFinish
+                    },
                     xy_margin: 4.,
                     top_allowance: 1.,
                     backing: 1.,

@@ -1,12 +1,22 @@
 //! Conservative top-side, three-axis machining of closed triangle meshes.
 use crate::{
     cam::Point3,
+    contact::Scan,
     import::Part,
     model::{Operation, Project, Strategy},
     tool_library::ToolKind,
 };
 
 const SAFETY: f64 = 0.0002;
+
+pub(crate) fn defaults(op: &mut Operation) {
+    op.settings.surface_step = Some(0.5);
+    match op.strategy {
+        Strategy::SurfaceRough => op.settings.axial_allowance = 0.3_f64.min(op.depth * 0.1),
+        Strategy::WaterlineFinish => op.settings.surface_step = Some(0.2),
+        _ => op.settings.step_over_percent = Some(12.5),
+    }
+}
 
 /// Size the blank and create a linked roughing/finishing pair. Geometry and cutting
 /// checks run on a clone, so failure leaves the caller's job untouched.
@@ -50,7 +60,10 @@ pub fn from_stock(
     let bounds = part.bounds();
     let report = crate::features::recognize_with_cancel(part, cancel)?;
     let mut operations = Vec::new();
-    for strategy in [Strategy::SurfaceRough, Strategy::ParallelFinish] {
+    if !options.surface_finish.is_surface_finish() {
+        return Err("Choose a 3D finishing strategy".into());
+    }
+    for strategy in [Strategy::SurfaceRough, options.surface_finish] {
         let mut op = Operation {
             strategy,
             name: strategy.label().into(),
@@ -63,11 +76,9 @@ pub fn from_stock(
             preset_id: Some(preset),
             ..Operation::default()
         };
-        op.settings.surface_step = Some(0.5);
-        if strategy == Strategy::SurfaceRough {
-            op.settings.axial_allowance = 0.3_f64.min(op.depth * 0.1);
-        } else {
-            op.settings.step_over_percent = Some(12.5);
+        defaults(&mut op);
+        if strategy.is_surface_finish() {
+            op.settings.surface_angle = options.surface_angle;
         }
         crate::machining::link(&mut op, part);
         operations.push(op);
@@ -76,13 +87,13 @@ pub fn from_stock(
     crate::cam::generate_with_cancel(&result, cancel)?;
     Ok(crate::machining::Plan{project:result,report,notes:vec![
         "Three-axis upper-surface machining: undercuts and inaccessible material remain for another setup.".into(),
-        "Roughing uses a conservative grid. Parallel finishing follows the model's projected cutter reach and checks local entries against remaining stock and fixtures.".into(),
+        format!("{} follows the cutter envelope. Review residual stock and tool reach before cutting.", options.surface_finish.label()),
         "Constant-Z offset roughing clears successive depth layers and links connected regions at cutting depth. Separate regions retract. Entry/link cuts can use full tool width; this is conventional offset clearing, without a constant-engagement guarantee.".into(),
         "Backing remains attached and needs a second setup. Stock preview is sampled material removal, not exact solid or machine-kinematics verification.".into(),
     ]})
 }
 pub(crate) struct Field {
-    contact: Option<crate::contact::Contact>,
+    contact: crate::contact::Contact,
     bottom: f64,
 }
 pub(crate) struct Budget<'a>(usize, &'a std::sync::atomic::AtomicBool);
@@ -163,7 +174,15 @@ pub(crate) fn validate(project: &Project, index: usize) -> Result<(), String> {
     if op.settings.spring_passes > 0 || op.settings.finish_feed.is_some() {
         return Err("3D strategies use their cutting feed; contour spring passes and finish-feed overrides are unsupported".into());
     }
-    if op.strategy == Strategy::ParallelFinish
+    if op.settings.surface_angle.is_some()
+        && matches!(
+            op.strategy,
+            Strategy::SurfaceRough | Strategy::WaterlineFinish
+        )
+    {
+        return Err("Pass angle applies only to parallel, crosshatch and radial finishing".into());
+    }
+    if op.strategy.is_surface_finish()
         && !project.operations[..index].iter().any(|r| {
             r.enabled
                 && r.strategy == Strategy::SurfaceRough
@@ -178,6 +197,81 @@ pub(crate) fn validate(project: &Project, index: usize) -> Result<(), String> {
     }
     Ok(())
 }
+/// Line spacing is measured perpendicular to each family. For radial passes
+/// bound the arc spacing at the furthest reachable contact, not at the hub.
+fn scans(project: &Project, op: &Operation, spacing: f64, reach: f64) -> Result<Vec<Scan>, String> {
+    use std::f64::consts::PI;
+    let angle = op.settings.surface_angle.unwrap_or(0.).to_radians();
+    let limit = "3D finishing exceeds 10,000 rows; increase stepover or split the job";
+    let mut scans = Vec::new();
+    if op.strategy == Strategy::RadialFinish {
+        let bounds = project
+            .part
+            .as_ref()
+            .ok_or("Radial finishing needs a model")?
+            .bounds();
+        let [x, y] = [0, 1].map(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
+        let radius = (bounds.max[0] - x).hypot(bounds.max[1] - y) + reach;
+        let count = (PI * radius / spacing).ceil().max(2.) as usize;
+        if count > 10_000 {
+            return Err(limit.into());
+        }
+        for i in 0..count {
+            let (s, c) = (angle + PI * i as f64 / count as f64).sin_cos();
+            scans.push(Scan {
+                c,
+                s,
+                y: c * y - s * x,
+            });
+        }
+    } else {
+        let families = if op.strategy == Strategy::CrossFinish {
+            2
+        } else {
+            1
+        };
+        for k in 0..families {
+            let (s, c) = (angle + k as f64 * PI / 2.).sin_cos();
+            let a = -s * project.stock.width;
+            let b = c * project.stock.height;
+            let low = a.min(0.) + b.min(0.);
+            let width = a.abs() + b.abs();
+            let count = (width / spacing).ceil().max(1.) as usize;
+            if count > 10_000 || scans.len() + count > 10_000 {
+                return Err(limit.into());
+            }
+            for row in 0..=count {
+                scans.push(Scan {
+                    c,
+                    s,
+                    y: low + width * row as f64 / count as f64,
+                });
+            }
+        }
+    }
+    Ok(scans)
+}
+
+/// Clip the run-off to the expanded work rectangle. The fallback plunge is
+/// beyond a stock edge by at least the cutter radius even for oblique rows.
+fn runout(scan: Scan, op: &Operation, margin: f64) -> Option<[f64; 2]> {
+    let origin = scan.at(0., 0.);
+    let mut low = f64::NEG_INFINITY;
+    let mut high = f64::INFINITY;
+    for (p, d, end) in [(origin.x, scan.c, op.width), (origin.y, scan.s, op.height)] {
+        if d.abs() < 1e-14 {
+            if p < -margin || p > end + margin {
+                return None;
+            }
+            continue;
+        }
+        let a = (-margin - p) / d;
+        let b = (end + margin - p) / d;
+        low = low.max(a.min(b));
+        high = high.min(a.max(b));
+    }
+    (high > low).then_some([low, high])
+}
 impl Field {
     pub(crate) fn finishing(
         part: &Part,
@@ -187,37 +281,34 @@ impl Field {
         crate::features::validate_closed(part, budget.1)?;
         crate::blank::contains_part(&project.stock, part)?;
         Ok(Self {
-            contact: Some(crate::contact::Contact::build(part, budget)?),
+            contact: crate::contact::Contact::build(part, budget)?,
             bottom: -project.stock.thickness,
         })
     }
     pub(crate) fn height(
         &self,
         segment: [f64; 2],
-        y: f64,
+        scan: Scan,
         r: f64,
         ball: bool,
         op: &Operation,
         budget: &mut Budget,
     ) -> Result<f64, String> {
-        if let Some(contact) = &self.contact {
-            return Ok(contact.height(
-                segment,
-                y,
-                r,
-                ball,
-                op.settings.radial_allowance + SAFETY,
-                op.settings.surface_step.unwrap_or(0.5),
-                op.settings.path_tolerance.unwrap_or(0.01),
-                self.bottom.max(-op.depth),
-                budget,
-            )? + op.settings.axial_allowance
-                + SAFETY);
-        }
-        unreachable!("Contact hierarchy is always initialized")
+        Ok(self.contact.height(
+            segment,
+            scan,
+            r,
+            ball,
+            op.settings.radial_allowance + SAFETY,
+            op.settings.surface_step.unwrap_or(0.5),
+            op.settings.path_tolerance.unwrap_or(0.01),
+            self.bottom.max(-op.depth),
+            budget,
+        )? + op.settings.axial_allowance
+            + SAFETY)
     }
 
-    pub(crate) fn rows(
+    fn waterlines(
         &self,
         project: &Project,
         op: &Operation,
@@ -228,30 +319,93 @@ impl Field {
         let ball = project
             .library_tool(Some(op))?
             .is_some_and(|t| t.kind == ToolKind::BallEndMill);
-        let r = tool.diameter * 0.5;
-        let count = (project.stock.height / (tool.diameter * tool.step_over.min(0.5)))
-            .ceil()
-            .max(1.0) as usize;
-        if count > 10000 {
+        let contact = &self.contact;
+        let top = project
+            .part
+            .as_ref()
+            .ok_or("Waterline needs a model")?
+            .bounds()
+            .max[2];
+        let pitch = op.settings.surface_step.unwrap_or(0.2).min(tool.step_down);
+        let depth = top + op.depth;
+        let count = (depth / pitch).ceil() as usize;
+        if count == 0 || count > 2000 {
             return Err(
-                "3D finishing exceeds 10,000 rows; increase stepover or split the job".into(),
+                "Waterline requires 1–2,000 levels. Check model depth and layer spacing.".into(),
             );
         }
+        let mut rows = Vec::new();
+        let mut spans = 0;
+        for layer in 1..=count {
+            let z =
+                top - depth * layer as f64 / count as f64 + op.settings.axial_allowance + SAFETY;
+            if z >= op.settings.clearance.unwrap_or(project.clearance) {
+                return Err("Waterline reaches clearance. Increase clearance.".into());
+            }
+            for mut ring in crate::exterior::waterline(
+                contact.triangles(),
+                op,
+                z,
+                tool.diameter / 2.,
+                ball,
+                budget,
+            )? {
+                spans += ring.len();
+                if spans > 100_000 {
+                    return Err(
+                        "Waterline exceeds 100,000 spans. Increase layer spacing or split the job."
+                            .into(),
+                    );
+                }
+                // Probe a bounded set of candidates around the loop. If no
+                // plunge is certified the caller ramps along the same contour.
+                let stride = ring.len().div_ceil(16);
+                if let Some(i) = (0..ring.len())
+                    .step_by(stride)
+                    .find(|&i| entry_is_safe(ring[i]))
+                {
+                    ring.rotate_left(i);
+                }
+                ring.push(ring[0]);
+                rows.push(ring);
+            }
+        }
+        if rows.is_empty() {
+            return Err("No reachable waterline contours".into());
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn rows(
+        &self,
+        project: &Project,
+        op: &Operation,
+        budget: &mut Budget<'_>,
+        mut entry_is_safe: impl FnMut(Point3) -> bool,
+    ) -> Result<Vec<Vec<Point3>>, String> {
+        if op.strategy == Strategy::WaterlineFinish {
+            return self.waterlines(project, op, budget, entry_is_safe);
+        }
+        let tool = project.operation_tool(op)?;
+        let ball = project
+            .library_tool(Some(op))?
+            .is_some_and(|t| t.kind == ToolKind::BallEndMill);
+        let r = tool.diameter * 0.5;
+        let spacing = tool.diameter * tool.step_over.min(0.5);
         let step = op.settings.surface_step.unwrap_or(0.5);
         let tolerance = op.settings.path_tolerance.unwrap_or(0.01);
         let mut samples = 0usize;
         let mut rows = Vec::new();
-        let full = [-r - 0.5, project.stock.width + r + 0.5];
         // Include run-off beyond contact for an entry outside the model.
         // Outward rounding protects contact near the ends of a posted row.
         let reach = r + op.settings.radial_allowance + SAFETY + 0.5;
-        let contact = self
-            .contact
-            .as_ref()
-            .expect("Finishing has a contact hierarchy");
-        for row in 0..=count {
-            let y = project.stock.height * row as f64 / count as f64;
-            let mut intervals = contact.row_intervals(y, reach, budget)?;
+        let contact = &self.contact;
+        for (row, scan) in scans(project, op, spacing, reach)?.into_iter().enumerate() {
+            budget.tick()?;
+            let Some(full) = runout(scan, op, r + 0.5) else {
+                continue;
+            };
+            let mut intervals = contact.row_intervals(scan, reach, budget)?;
             if intervals.is_empty() {
                 continue;
             }
@@ -279,8 +433,8 @@ impl Field {
                     if (candidate - lead_limit) * direction >= 0. {
                         break;
                     }
-                    let z = self.height([candidate, candidate], y, r, ball, op, budget)?;
-                    if entry_is_safe(Point3 { x: candidate, y, z }) {
+                    let z = self.height([candidate, candidate], scan, r, ball, op, budget)?;
+                    if entry_is_safe(scan.at(candidate, z)) {
                         start = Some(candidate);
                         break;
                     }
@@ -298,8 +452,8 @@ impl Field {
                 routes.push(interval);
             }
             let [left, right] = full;
-            let first = self.height([left, left], y, r, ball, op, budget)?;
-            let last = self.height([right, right], y, r, ball, op, budget)?;
+            let first = self.height([left, left], scan, r, ball, op, budget)?;
+            let last = self.height([right, right], scan, r, ball, op, budget)?;
             for [start, end] in routes {
                 // Keep the original subdivision phase so trimming does not
                 // shift sampling near the model.
@@ -310,7 +464,7 @@ impl Field {
                     if b <= start || a >= end {
                         continue;
                     }
-                    let h = self.height([a, b], y, r, ball, op, budget)?;
+                    let h = self.height([a, b], scan, r, ball, op, budget)?;
                     if b - a <= step || h - ha.min(hb) <= tolerance {
                         samples += 1;
                         if samples > 100_000 {
@@ -319,7 +473,7 @@ impl Field {
                         spans.push((a.max(start), b.min(end), h));
                     } else {
                         let mid = (a + b) / 2.;
-                        let hm = self.height([mid, mid], y, r, ball, op, budget)?;
+                        let hm = self.height([mid, mid], scan, r, ball, op, budget)?;
                         stack.push((mid, b, hm, hb));
                         stack.push((a, mid, ha, hm));
                     }
@@ -335,14 +489,14 @@ impl Field {
                     {
                         points.pop();
                     }
-                    points.push(Point3 { x: a, y, z });
+                    points.push(scan.at(a, z));
                 }
                 let z = spans.last().unwrap().2;
                 let last = points.len() - 1;
                 if last > 0 && points[last].z == z && points[last - 1].z == z {
                     points.pop();
                 }
-                points.push(Point3 { x: end, y, z });
+                points.push(scan.at(end, z));
                 if points
                     .iter()
                     .any(|p| p.z >= op.settings.clearance.unwrap_or(project.clearance))
@@ -354,6 +508,9 @@ impl Field {
                 }
                 rows.push(points);
             }
+        }
+        if rows.is_empty() {
+            return Err("No reachable finishing passes".into());
         }
         Ok(rows)
     }

@@ -109,6 +109,98 @@ fn protect(
     Ok(union)
 }
 
+/// Boundary of the forbidden tool-center region at one tip height. A flat
+/// cutter needs one projection. Bound the ball by nested cylindrical bands:
+/// for material above each band's lower edge use its *upper* radius. The
+/// last projection includes the full cylindrical part above the equator.
+pub(crate) fn waterline(
+    triangles: &[[[f64; 3]; 3]],
+    op: &Operation,
+    z: f64,
+    radius: f64,
+    ball: bool,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Vec<Point3>>, String> {
+    let pitch = op.settings.surface_step.unwrap_or(0.2);
+    let bands = if ball {
+        (radius / pitch).ceil().max(8.) as usize
+    } else {
+        1
+    };
+    if bands > 512 {
+        return Err("Waterline ball profile exceeds 512 bands. Increase layer spacing or use a smaller cutter.".into());
+    }
+    let mut envelopes = Paths64::new();
+    let mut total = 0;
+    for i in 0..bands {
+        let lower_r = radius * i as f64 / bands as f64;
+        let upper_r = radius * (i + 1) as f64 / bands as f64;
+        let floor = z - op.settings.axial_allowance - 0.0002 + radius
+            - (radius * radius - lower_r * lower_r).max(0.).sqrt();
+        let mut obstacles = Vec::new();
+        let mut edges = 0;
+        for t in triangles {
+            budget.tick()?;
+            if t.iter().all(|p| p[2] <= floor) {
+                continue;
+            }
+            let polygon = crate::surface::clip(t.to_vec(), 2, floor, true);
+            edges += polygon.len();
+            if edges > MAX_EDGES {
+                return Err(
+                    "Waterline exceeds its projected-edge limit. Split or simplify the model."
+                        .into(),
+                );
+            }
+            obstacles.push(polygon);
+        }
+        if obstacles.is_empty() {
+            break;
+        }
+        let region = protect(&obstacles, false, budget)?;
+        let delta = (upper_r + op.settings.radial_allowance + RESERVE) * SCALE;
+        let inflated = offset(&region, delta, JoinType::Round, EndType::Polygon)?;
+        total += vertices(&inflated);
+        if inflated.is_empty() || total > MAX_EDGES {
+            return Err("Waterline cutter offset failed or exceeded its edge limit".into());
+        }
+        envelopes.extend(inflated);
+    }
+    if envelopes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut engine = Clipper64::new();
+    engine.add_subject(&envelopes);
+    let mut rings = Paths64::new();
+    if !engine.execute(ClipType::Union, FillRule::NonZero, &mut rings, None)
+        || rings.is_empty()
+        || vertices(&rings) > MAX_EDGES
+    {
+        return Err("Could not combine waterline cutter offsets".into());
+    }
+    let mut paths = Vec::new();
+    for mut ring in rings {
+        budget.tick()?;
+        if ring.len() < 3 {
+            return Err("Degenerate waterline contour".into());
+        }
+        // Positive outer contours surround retained material. Holes wind oppositely.
+        if op.settings.direction == Direction::Clockwise {
+            ring.reverse();
+        }
+        paths.push(
+            ring.into_iter()
+                .map(|p| Point3 {
+                    x: p.x as f64 / SCALE,
+                    y: p.y as f64 / SCALE,
+                    z,
+                })
+                .collect(),
+        );
+    }
+    Ok(paths)
+}
+
 pub(crate) fn paths(
     project: &Project,
     op: &Operation,

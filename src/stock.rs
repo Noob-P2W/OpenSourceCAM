@@ -571,8 +571,9 @@ impl Grid {
                         o.strategy,
                         InsideProfile | OutsideProfile | Bore | Circular | Chamfer
                     );
-                    let finish =
-                        wall || matches!(o.strategy, SurfaceSmooth | ParallelFinish | Engrave);
+                    let finish = wall
+                        || o.strategy.is_surface_finish()
+                        || matches!(o.strategy, SurfaceSmooth | Engrave);
                     let flute = project.library_tool(Some(o)).ok().flatten().map_or_else(
                         || match project.machine.as_ref().map(|m| &m.tooling) {
                             Some(crate::machine::Tooling::Milling { flute_length, .. }) => {

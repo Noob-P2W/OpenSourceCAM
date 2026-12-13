@@ -432,6 +432,43 @@ impl Builder {
     fn cut(&mut self, x: f64, y: f64, z: f64) -> Result<(), String> {
         self.go(Point3 { x, y, z }, Motion::Cut)
     }
+    /// Descend along the already compensated closed contour if a direct
+    /// plunge at finish depth would exceed the tool's axial engagement.
+    fn waterline_entry(&mut self, row: &[Point3], step_down: f64) -> Result<(), String> {
+        let first = row[0];
+        if self.finishing_entry_is_safe(first, step_down) {
+            return self.enter(first.x, first.y, first.z);
+        }
+        let length: f64 = row.windows(2).map(|p| p[0].distance(p[1])).sum();
+        let drop = step_down.min(length * self.ramp_angle.to_radians().tan());
+        let start = 0_f64.max(first.z);
+        let laps = ((start - first.z) / drop).ceil() as usize;
+        if !drop.is_finite()
+            || drop <= 0.
+            || self.ramp_feed <= 0.
+            || laps > MAX_LAYERS
+            || laps.saturating_mul(row.len() - 1) > MAX_MOVES
+        {
+            return Err(
+                "Waterline needs a positive ramp angle/feed and enough contour length for entry"
+                    .into(),
+            );
+        }
+        self.enter(first.x, first.y, start)?;
+        let feed = self.feed;
+        self.feed = self.ramp_feed;
+        for lap in 0..laps {
+            let mut distance = 0.;
+            for pair in row.windows(2) {
+                distance += pair[0].distance(pair[1]);
+                let t = (lap as f64 + distance / length) / laps as f64;
+                let z = (start + (first.z - start) * t).max(first.z);
+                self.feed_cut(pair[1].x, pair[1].y, z)?;
+            }
+        }
+        self.feed = feed;
+        Ok(())
+    }
     fn feed_cut(&mut self, x: f64, y: f64, z: f64) -> Result<(), String> {
         let feed = self.feed;
         let dz = self.position.z - z;
@@ -955,13 +992,10 @@ fn validate_geometry(
                 }
                 if !matches!(
                     op.strategy,
-                    Strategy::OutsideProfile
-                        | Strategy::Facing
-                        | Strategy::StockRough
-                        | Strategy::SurfaceRough
-                        | Strategy::ParallelFinish
-                ) && (op.width <= tool.diameter + 2.0 * op.settings.radial_allowance
-                    || op.height <= tool.diameter + 2.0 * op.settings.radial_allowance)
+                    Strategy::OutsideProfile | Strategy::Facing | Strategy::StockRough
+                ) && !op.strategy.is_surface()
+                    && (op.width <= tool.diameter + 2.0 * op.settings.radial_allowance
+                        || op.height <= tool.diameter + 2.0 * op.settings.radial_allowance)
                 {
                     return Err("Inside geometry must be larger than the tool diameter".into());
                 }
@@ -982,13 +1016,8 @@ fn validate_geometry(
                 }
             }
             if project.stock.profile != crate::blank::StockProfile::Rectangular
-                && !matches!(
-                    op.strategy,
-                    Strategy::Facing
-                        | Strategy::StockRough
-                        | Strategy::SurfaceRough
-                        | Strategy::ParallelFinish
-                )
+                && !matches!(op.strategy, Strategy::Facing | Strategy::StockRough)
+                && !op.strategy.is_surface()
             {
                 let points = if matches!(
                     op.strategy,
@@ -1170,7 +1199,7 @@ fn generate_inner(
                 && (o.settings.stock_clearance.is_some()
                     || o.settings.optimize_links
                     || o.settings.rapid_lift == Some(crate::operation::RapidLift::Automatic)
-                    || o.strategy == Strategy::ParallelFinish
+                    || o.strategy.is_surface_finish()
                     || milling2d::planar_rough(o)
                     || (o.strategy == Strategy::StockRough && o.model_link.is_some()))
         }) {
@@ -1307,7 +1336,11 @@ fn generate_inner(
                     return Err("Machining cancelled".into());
                 }
                 let first = row[0];
-                b.enter(first.x, first.y, first.z)?;
+                if op.strategy == Strategy::WaterlineFinish {
+                    b.waterline_entry(&row, entry_step)?;
+                } else {
+                    b.enter(first.x, first.y, first.z)?;
+                }
                 for end in &row[1..] {
                     // A finishing pass can descend steeply even after entering at plunge feed.
                     b.feed_cut(end.x, end.y, end.z)?;

@@ -234,8 +234,7 @@ and actual highlighted workpiece can be inspected together.
 `roughing` constructs conservative free regions from triangle-hierarchy cutter contact and
 clears offset contours at successive tool step-downs. Eroded grid shells bound
 spacing in both axes; routing links only traverse protected free-cell edges.
-Connected regions stay at Z; separate components retract. Surface finishing retains
-the separate parallel path. Facing is limited to the highest target surface.
+Connected regions stay at Z; separate components retract. Surface finishing is a separate operation. Facing is limited to the highest target surface.
 
 Detailed stock inspection and explicitly selected live previews support up to 512
 cells per side. High-detail generated meshes have a separate bounded triangle
@@ -416,3 +415,17 @@ plunge, ramp and helix entries. Conservative remaining-stock proofs can remove a
 spans and shorten links only when the complete tool and fixture route is clear.
 Flat-endmill simulation preserves vertical shoulders with merged terrace strips;
 curved-only jobs retain the upper-height surface approximation. Both remain 2.5D.
+
+## Three-axis finishing
+
+PlanOptions.surface_finish defaults to parallel_finish. The other accepted IDs
+are cross_finish, radial_finish and waterline_finish. Optional surface_angle
+is a pass setting in degrees for the three scanning patterns. Legacy model
+link identifiers are unchanged. Each new strategy has its own fingerprint tag.
+
+The Scan frame in contact.rs projects hierarchy bounds and reached triangles
+into the pass frame. The same contact solver checks arbitrary parallel rows,
+two orthogonal families or diameters without rebuilding the tree per direction.
+surface.rs schedules waterline levels and exterior.rs unions the offset cutter
+bands at each level. cam.rs emits checked approaches, ramp entries and cuts.
+The same motion stream drives playback, removal, inspection and NC export.

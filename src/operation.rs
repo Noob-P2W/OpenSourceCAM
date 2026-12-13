@@ -127,6 +127,9 @@ pub struct Settings {
     pub taper_angle: Option<f64>,
     pub start_depth: Option<f64>,
     pub surface_step: Option<f64>,
+    /// First pass direction in degrees counterclockwise from work X.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface_angle: Option<f64>,
     pub path_tolerance: Option<f64>,
     pub feed: Option<f64>,
     pub plunge: Option<f64>,
@@ -180,6 +183,7 @@ impl Settings {
             return Err("A contour needs at most 10,000 finite work-coordinate points".into());
         }
         for (name, value, min, max) in [
+            ("Surface angle", self.surface_angle, -360., 360.),
             ("Ramp angle", self.ramp_angle, 0.001, 3.),
             ("Ramp feed", self.ramp_feed, 0.001, 100000.),
             ("Chamfer width", self.chamfer_width, 0.001, 100.),
