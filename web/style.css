@@ -140,6 +140,11 @@ body[data-issues=true] #inspector>.context-heading,body[data-issues=true] #selec
  body[data-issues=true] .workbench{grid-template-columns:var(--browser-width,260px) minmax(0,1fr) minmax(260px,var(--editor-width,320px))}
  body[data-browser-floating=true][data-issues=true] .workbench{grid-template-columns:0 minmax(0,1fr) minmax(260px,var(--editor-width,320px))}
 }
+/* A pinned first-row viewer otherwise takes the project tree's narrow
+   column, leaving no canvas height when playback controls wrap on tablets. */
+@media(min-width:701px) and (max-width:1099px) and (min-height:541px){
+ body[data-issues=true] .viewer{grid-column:2}
+}
 @media(max-width:1099px){
  body[data-issues=true] .workbench{grid-template-rows:minmax(160px,1fr) 34dvh}
  body[data-issues=true] #inspector{grid-column:1/-1;grid-row:2;height:34dvh;max-height:none;position:static;min-height:0}

@@ -1,4 +1,3 @@
-import {visibility} from './test-ui.mjs';
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 import {ready,importModel,section,closeDialogs,state,ribbon,saveOperation,generate,inspect,acceptNextConfirmation} from './test-ui.mjs';
@@ -31,7 +30,12 @@ try{
   await ribbon(page,'2.5D milling','Circular pocket');await page.locator('#operation-dialog').waitFor({state:'visible'});await page.locator('[data-tabs=operation] [data-tab=tool]').click();assert.ok(await page.getByLabel('Operation tool',{exact:true}).isVisible());await closeDialogs(page);
   // The recognized marker selects the whole hole and commits into the pending drilling draft.
   await page.locator('[data-view="top"]').click();await ribbon(page,'Inspect');await page.getByRole('checkbox',{name:'Inspect part features',exact:true}).check();await ribbon(page,'Drilling','Drilling');await page.getByRole('button',{name:'Pick on model',exact:true}).click();await page.locator('.feature-tag:visible').filter({hasText:'⊙'}).first().click();await page.locator('#operation-dialog').waitFor({state:'visible'});await page.getByLabel('Operation tool',{exact:true}).selectOption('2');await saveOperation(page);await generate(page);assert.equal((await state(page)).operations.at(-1).tool_id,2);
-  await generate(page);await page.locator('.playback-dock > summary').click();await inspect(page);await page.locator('#simulation-detail').selectOption('128');await closeDialogs(page);await visibility(page,'show-simulation',true);await page.locator('#stock-playback-state').filter({hasText:'128 cells'}).waitFor();
+  await generate(page);await page.locator('.playback-dock > summary').click();await inspect(page);await page.locator('#simulation-detail').selectOption('128');await closeDialogs(page);await page.locator('#show-simulation').check();
+  await page.locator('#stock-playback-state').filter({hasText:'128 cells'}).waitFor();
+  if(width===768){
+   const canvas=await page.locator('#canvas').boundingBox();
+   assert.ok(canvas.width>width/2 && canvas.height>90,'Issues and playback must leave the tablet canvas in the wide column');
+  }
   if(width===1440){await inspect(page);await page.locator('#simulation-detail').selectOption('512');await page.locator('#simulate').click();await page.locator('#status').filter({hasText:'Stock simulation complete'}).waitFor({timeout:60000});assert.match(await page.locator('#result').textContent(),/Grid: 512 ×/)}
   await page.screenshot({path:`/tmp/cam-geometry-playback-${width}.png`});
   await closeDialogs(page);await ribbon(page,'Setup','Auto recognize');await page.locator('#status').filter({hasText:'Recognition complete.'}).waitFor();await page.locator('.feature-card details').first().locator('summary').click();void acceptNextConfirmation(page);await page.getByRole('button',{name:'Orient this side upward…'}).first().click();await page.locator('#status').filter({hasText:'Recognition complete.'}).waitFor();await page.waitForFunction(async ()=>JSON.parse(await (await import('./storage.js')).readSnapshot()).part.rotation.some(v=>v!==0));await closeDialogs(page);await ribbon(page,'Actions','Generate paths');await page.locator('#status').filter({hasText:'placement changed'}).waitFor();
