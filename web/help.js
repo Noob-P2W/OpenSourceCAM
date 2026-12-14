@@ -1,5 +1,16 @@
 // Field help is presentation metadata; machining values come from Rust.
 const help={
+ body_diameter:'Outside diameter of the body, excluding the stylus or clamping bore.',
+ bore_diameter:'Clamping bore diameter. The tool shaft must fit within the holder’s clamping range.',
+ minimum_shank_diameter:'Smallest shaft diameter the holder accepts.',
+ clamping_length:'Depth of the clamping bore from the holder face.',
+ stylus_length:'Distance from the bottom of the ball to the probe body, including the ball.',
+ stylus_diameter:'Diameter of the contact ball at the stylus tip.',
+ overtravel:'Specified travel available after the probe triggers. Stored for reference.',
+ probe_feed:'Search speed for the initial approach. Stored in the probe preset.',
+ latch_feed:'Speed for the repeat measurement after retraction.',
+ search_distance:'Maximum travel for the search move in this preset.',
+ retract_distance:'Distance to back away after contact in this preset.',
  max_closure:'Maximum measured closing travel from the model’s open position. This is not inferred from the mesh; use the vise’s actual mechanical limit.',
  spring_passes:'Repeat the final contour at the same depth to reduce marks caused by tool deflection. These passes do not cut deeper.',
  step_down:'Maximum vertical depth removed per pass. For peck drilling this is Q, the depth of each peck.',step_over:'Spacing between adjacent passes, expressed as a percentage of cutter diameter. Smaller spacing gives more overlap and usually a finer finish.',step_over_percent:'Spacing between adjacent passes as a percentage of cutter diameter. Smaller values create more passes.',

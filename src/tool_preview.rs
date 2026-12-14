@@ -105,7 +105,10 @@ pub struct Dimension {
 /// Measurement anchors share the assembly's tip-at-zero, positive-Z convention.
 /// They illustrate supplied dimensions and do not replace collision geometry.
 pub fn dimensions(tool: &LibraryTool) -> Vec<Dimension> {
-    let radius = tool.dimension("diameter") / 2.;
+    let radius = tool
+        .dimension("diameter")
+        .max(tool.dimension("body_diameter"))
+        / 2.;
     let flute = tool.dimension("flute_length");
     let mut result = Vec::new();
     for spec in tool.kind.geometry().into_iter().filter(|p| p.unit == "mm") {
@@ -118,12 +121,13 @@ pub fn dimensions(tool: &LibraryTool) -> Vec<Dimension> {
         else {
             continue;
         };
-        let Some(spec) = tool.kind.geometry().into_iter().find(|p| p.key == key) else {
-            continue;
-        };
         let (start, end) = if key.contains("diameter") {
             let z = if key == "shaft_diameter" {
                 flute + (tool.dimension("overall_length") - flute) / 2.
+            } else if key == "stylus_diameter" {
+                value / 2.
+            } else if key == "body_diameter" {
+                (tool.dimension("stylus_length") + tool.dimension("overall_length")) / 2.
             } else if key == "tip_diameter" {
                 0.
             } else {
@@ -142,6 +146,29 @@ pub fn dimensions(tool: &LibraryTool) -> Vec<Dimension> {
         });
     }
     result
+}
+
+// Holder sections start at the clamping face. Probe sections start at the body.
+fn body_profile(
+    tool: &LibraryTool,
+    start: f64,
+    length: f64,
+    radius: f64,
+    rings: &mut Vec<(f64, f64, bool)>,
+) {
+    let mut z = start;
+    let end = start + length;
+    for section in tool.shaft.iter().take(64) {
+        if z >= end {
+            break;
+        }
+        rings.push((z, section.lower_diameter.clamp(0.001, 100000.) / 2., false));
+        z = (z + section.height.clamp(0.001, 100000.)).min(end);
+        rings.push((z, section.upper_diameter.clamp(0.001, 100000.) / 2., false));
+    }
+    if z < end {
+        rings.extend([(z, radius, false), (end, radius, false)]);
+    }
 }
 
 pub fn assembly(tool: &LibraryTool, library: &ToolLibrary) -> Vec<([[f64; 3]; 3], bool)> {
@@ -330,8 +357,17 @@ pub fn assembly(tool: &LibraryTool, library: &ToolLibrary) -> Vec<([[f64; 3]; 3]
                 (length, diameter * 0.3, false),
             ]);
         }
+        Holder => {
+            let bore = finite(tool.dimension("bore_diameter"), 6.) / 2.;
+            let depth = finite(tool.dimension("clamping_length"), 25.).min(length);
+            rings.extend([(depth, bore, false), (0., bore, false)]);
+            body_profile(tool, 0., length, diameter / 2., &mut rings);
+        }
         Probe => {
             let ball = finite(tool.dimension("stylus_diameter"), 3.0);
+            let stylus = finite(tool.dimension("stylus_length"), 30.)
+                .max(ball)
+                .min(length);
             for i in 0..=8 {
                 let a = i as f64 / 8.0 * std::f64::consts::PI;
                 rings.push((
@@ -340,12 +376,8 @@ pub fn assembly(tool: &LibraryTool, library: &ToolLibrary) -> Vec<([[f64; 3]; 3]
                     true,
                 ));
             }
-            rings.extend([
-                (ball, ball * 0.15, false),
-                (length * 0.6, ball * 0.15, false),
-                (length * 0.6, diameter / 2.0, false),
-                (length, diameter / 2.0, false),
-            ]);
+            rings.extend([(ball, ball * 0.15, false), (stylus, ball * 0.15, false)]);
+            body_profile(tool, stylus, length - stylus, diameter / 2., &mut rings);
         }
         SlotMill => {
             let width = finite(tool.dimension("cutting_width"), 2.0);
@@ -374,7 +406,7 @@ pub fn assembly(tool: &LibraryTool, library: &ToolLibrary) -> Vec<([[f64; 3]; 3]
             (length, shaft / 2.0, false),
         ]),
     }
-    if !tool.shaft.is_empty() {
+    if !tool.shaft.is_empty() && !matches!(tool.kind, Holder | Probe) {
         rings.retain(|(z, _, _)| *z <= flute);
         let mut z = flute;
         for section in &tool.shaft {
@@ -384,10 +416,27 @@ pub fn assembly(tool: &LibraryTool, library: &ToolLibrary) -> Vec<([[f64; 3]; 3]
         }
     }
     if let Some(holder) = tool.holder.and_then(|id| library.get(id).ok()) {
-        let z = finite(tool.dimension("stickout"), length * 0.7);
+        let z = if tool.kind == Probe {
+            length
+        } else {
+            finite(tool.dimension("stickout"), length * 0.7)
+        };
+        // Terminate the visible shank at the holder face without doubling back.
+        if let Some(i) = rings.iter().position(|ring| ring.0 > z) {
+            if i > 0 {
+                let (low, r0, _) = rings[i - 1];
+                let (high, r1, _) = rings[i];
+                let radius = r0 + (r1 - r0) * (z - low) / (high - low);
+                rings.truncate(i);
+                rings.push((z, radius, false));
+            }
+        }
+        if let Some(&(_, radius, _)) = rings.last() {
+            rings.push((z, radius, false));
+        }
         let r = finite(holder.dimension("body_diameter"), 30.0) / 2.0;
         let h = finite(holder.dimension("overall_length"), 60.0);
-        rings.extend([(z, shaft / 2.0, false), (z, r, false), (z + h, r, false)]);
+        body_profile(holder, z, h, r, &mut rings);
     }
     surface_triangles(&rings)
 }
