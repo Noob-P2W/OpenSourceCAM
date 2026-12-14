@@ -78,7 +78,7 @@ export function initShell(api){
   }
  });
  function setBrowser(open){document.body.dataset.browser=String(open);$('browser-toggle').setAttribute('aria-expanded',String(open))}
- function open(id){api.cancelPicking?.();setBrowser(false);const dialog=$(id);dialog.querySelector('.dialog-message').hidden=true;for(const field of dialog.querySelectorAll('[aria-invalid=true]:not([data-dimension])'))field.removeAttribute('aria-invalid');if(!dialog.open)dialog.showModal();paintIcons(dialog)}
+ function open(id){api.cancelPicking?.();setBrowser(false);const dialog=$(id);dialog.querySelector('.library-notice')?.remove();dialog.querySelector('.dialog-message').hidden=true;for(const field of dialog.querySelectorAll('[aria-invalid=true]:not([data-dimension])'))field.removeAttribute('aria-invalid');if(!dialog.open)dialog.showModal();paintIcons(dialog)}
  function showFeatures(){setBrowser(true);$('feature-tree').open=true;$('feature-tree').scrollIntoView({block:'nearest'})}
  function close(id){if($(id)?.open)$(id).close()}
  function closeAll(){document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close())}
@@ -158,7 +158,7 @@ export function initShell(api){
   const op=p.operations[api.selected()],summary=$('selection-summary');summary.replaceChildren();if(op){summary.insertAdjacentHTML('beforeend',icon(op.strategy,'selection-image'));const name=document.createElement('div');name.className='selection-name';name.textContent=api.selectedOperations().size>1?`${api.selectedOperations().size} operations selected`:op.name;summary.append(name);const tag=document.createElement('span');tag.className='tag';tag.textContent=api.selectedOperations().size>1?([...api.selectedOperations()].every(i=>p.operations[i].enabled)?'All enabled':[...api.selectedOperations()].every(i=>!p.operations[i].enabled)?'All disabled':'Mixed enabled state'):op.enabled?'Enabled':'Disabled';summary.append(tag);const dl=document.createElement('dl');dl.className='property-list';for(const [label,value] of [[api.selectedOperations().size>1?'Active operation':'Step',`${api.selected()+1} of ${p.operations.length}`],[api.selectedOperations().size>1?'Active strategy':'Strategy',api.catalog().strategies?.find(s=>s.id===op.strategy)?.label||op.strategy],[api.selectedOperations().size>1?'Active depth':'Depth',`${op.depth.toFixed(2)} mm`],['Postprocessor',postLabel(p.post.processor)]]){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;dl.append(dt,dd)}summary.append(dl)}else{summary.insertAdjacentHTML('beforeend',icon('box','selection-image'));const title=document.createElement('div');title.className='selection-name';title.textContent='Setup 1';summary.append(title);const note=document.createElement('p');note.textContent='Define your stock, machine and workholding, then choose an operation from the ribbon.';summary.append(note)}$('edit-selected').hidden=!op;$('edit-selected').textContent=api.selectedOperations().size>1?'Edit active operation…':'Edit operation…';
   const repaired=p.part?.geometry.removed_degenerate_triangles||0;$('mesh-repair-note').hidden=!repaired;$('mesh-repair-note').textContent=`Import cleanup: removed ${repaired} zero-area triangles. This does not repair holes or certify a closed solid.`;
   let toolTree=$('tree-tools');if(!toolTree){toolTree=document.createElement('details');toolTree.id='tree-tools';$('workholding-branch').before(toolTree)}const expanded=toolTree.open;toolTree.replaceChildren();toolTree.open=expanded;const heading=document.createElement('summary');const usedIds=new Set(p.operations.filter(op=>op.enabled).map(op=>op.tool_id??p.active_tool).filter(id=>id!=null));const used=p.tool_library.tools.filter(tool=>usedIds.has(tool.id)&&!['holder','probe'].includes(tool.kind));if(!p.tool_library.tools.length&&p.operations.some(op=>op.enabled))used.push({...p.tool,id:null});heading.textContent=`Used tools (${used.length})`;toolTree.append(heading);bindContextMenu(heading,()=>[{label:'Open tool library',action:()=>openTools()}]);
-  for(const tool of used){const row=document.createElement('div');row.className='component-row';const edit=document.createElement('button');edit.textContent=tool.name;edit.dataset.toolId=tool.id??'legacy';edit.onclick=()=>tool.id==null?openTools():editTool(tool.id);bindContextMenu(edit,()=>tool.id==null?[{label:'Edit tool',action:()=>openTools()}]:[{label:'Edit tool',action:()=>editTool(tool.id)},!['holder','probe'].includes(tool.kind)&&tool.uses.includes(p.process)&&{label:'Use tool',action:()=>useTool(tool)},{label:'Delete tool',action:()=>api.task(async()=>{if(await confirmAction({title:`Delete ${tool.name}?`,message:'Remove this tool or holder from the project? Assigned tools and holders must be unassigned first.',accept:'Delete',destructive:true}))await api.edit({kind:'remove_tool',id:tool.id})})}]);row.append(edit);toolTree.append(row)}
+  for(const tool of used){const row=document.createElement('div');row.className='component-row';const edit=document.createElement('button');edit.textContent=tool.name;edit.dataset.toolId=tool.id??'legacy';edit.onclick=()=>tool.id==null?openTools():editTool(tool.id);bindContextMenu(edit,()=>tool.id==null?[{label:'Edit tool',action:()=>openTools()}]:[{label:'Edit tool',action:()=>editTool(tool.id)},!['holder','probe'].includes(tool.kind)&&tool.uses.includes(p.process)&&{label:'Use tool',action:()=>useTool(tool)},{label:'Delete tool',action:()=>removeTool(tool)}]);row.append(edit);toolTree.append(row)}
   bindContextMenu($('tree-project'),()=>[{label:'Project properties',action:()=>click('project-properties')},{label:'Save project',action:()=>click('save')},{label:'Import model',action:()=>open('import-dialog')}]);$('tree-project').tabIndex=0;
   bindContextMenu(document.querySelector('.tree-setup>summary'),()=>[{label:'Edit setup',action:()=>openSetup('stock')},{label:'Configure workholding',action:()=>openSetup('workholding')}]);
   bindContextMenu($('tree-model'),()=>[{label:p.part?'Edit workpiece placement':'Import workpiece',action:()=>p.part?openSetup('stock'):open('import-dialog')},p.part&&{label:'Send to vise and clamp',disabled:!p.workspace.some(m=>m.kind==='vise'),action:()=>api.sendToVise()},p.part&&{label:'Replace workpiece',action:()=>{open('import-dialog');$('import-role').value='part'}},p.part&&{label:'Delete workpiece',action:()=>api.task(async()=>{if(await confirmAction({title:'Delete workpiece?',message:'Remove the workpiece and its linked operations? Stock, references and tooling are retained. You can undo this change.',accept:'Delete',destructive:true})){const next=copy(api.project());delete next.part;next.setup_face=null;next.operations=next.operations.filter(op=>!op.model_link);await api.edit({kind:'replace',project:next})}})}]);
@@ -238,7 +238,7 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
   if(['inside_profile','outside_profile'].includes(op.strategy)){const mode=document.createElement('button');mode.textContent=isChain?'Use numeric rectangle':'Use numeric edge chain';mode.onclick=()=>{op.model_link=null;op.settings.path=isChain?[]:[[op.x,op.y,0],[op.x+op.width,op.y,0]];op.settings.start_depth=null;drawOperation()};root.append(mode)}
   if(isChain){const chainLabel=op.settings.outside_floor?'Roughing floor boundary':['inside_profile','outside_profile','stock_rough','surface_smooth','area_rough','pocket'].includes(op.strategy)?'Boundary chain':op.strategy==='chamfer'?'Edge chain':op.strategy==='slot'?'Slot centerline':'Tool-center chain';const label=document.createElement('label');label.className='form-wide';label.textContent=chainLabel+' · X Y Z · one point per line';const chain=document.createElement('textarea');chain.rows=5;chain.setAttribute('aria-label',chainLabel);chain.value=(op.settings.path||[]).map(p=>p.join(' ')).join('\n');chain.placeholder=`${op.x} ${op.y} 0\n${op.x+op.width} ${op.y} 0`;chain.readOnly=!!op.model_link;chain.oninput=()=>{const rows=chain.value.trim().split(/\n/).filter(Boolean).map(row=>row.trim().split(/[ ,]+/).map(Number));const valid=rows.every(row=>row.length===3&&row.every(Number.isFinite));chain.setCustomValidity(valid?'':'Enter three finite coordinates per line');if(valid)op.settings.path=rows};label.append(chain);root.append(label);if(!['surface_smooth','area_rough','pocket'].includes(op.strategy)){const closed=localField(root,'Closed chain',op.settings,'closed','checkbox');closed.disabled=!!op.model_link;}const note=document.createElement('p');note.className='note form-wide';note.textContent=op.settings.outside_floor?'The face sets the bottom Z. A positive tool-tip offset or axial allowance leaves stock above it.':op.strategy==='area_rough'?'Clear from stock top in offset contours to the selected face plus tool-tip offset and axial allowance. Raised model boundaries are recalculated at each depth.':op.strategy==='surface_smooth'?'The face is finished at its measured height plus the tool-tip offset. Islands are excluded.':['inside_profile','outside_profile'].includes(op.strategy)?'Zero tool-tip offset follows the selected edge height. Positive values lift the tip above it; negative values deliberately cut deeper.':op.strategy==='stock_rough'?'The selected chain sets the bottom Z. Outside clearing retains the area inside the chain.':'The selected edge supplies the reference height; tip penetration is measured below it.';root.append(note);if(['surface_smooth','area_rough'].includes(op.strategy)&&!op.settings.path?.length){for(const key of ['x','y','width','height',...(op.strategy==='area_rough'?['depth']:[])])localField(root,`${key} · mm`,op,key)}else if(!op.settings.path?.length){for(const [key,text]of [['x','Start X · mm'],['y','Start Y · mm'],['width','Straight chain length · mm']])localField(root,text,op,key)}}
   if(['bore','circular','thread'].includes(op.strategy)){const side=localField(root,'Circular surface',op.settings,'outside','text',[['false','Internal bore'],['true','External boss']]);side.value=String(!!op.settings.outside);side.onchange=()=>{op.settings.outside=side.value==='true';if(op.settings.outside)op.settings.taper_angle=null;drawOperation()};localField(root,op.settings.outside?'Externally pre-cleared surrounding stock':'Externally pre-cleared bore',op.settings,'precleared','checkbox');if(op.strategy==='thread'){localField(root,'Thread pitch · mm',op.settings,'pitch','optional');localField(root,'Radial thread depth · mm',op.settings,'thread_depth','optional')}else if(op.strategy==='bore'&&!op.settings.outside)localField(root,'Inward wall taper · degrees',op.settings,'taper_angle','optional')}
-  root=operationFields('tool');const kinds=op.strategy==='thread'?['thread_mill']:['engrave','chamfer'].includes(op.strategy)?['chamfer_mill']:drilling?['drill']:isSurface(op.strategy)?['flat_end_mill','ball_end_mill']:op.strategy==='facing'?['flat_end_mill','face_mill']:['flat_end_mill'];const tools=p.tool_library.tools.filter(t=>t.uses.includes(p.process)&&(kinds.includes(t.kind)||t.id===op.tool_id));const choose=localField(root,'Operation tool',op,'tool_id','id',[['','Use setup default'],...tools.map(t=>[String(t.id),`T${t.post.number} · ${t.name}`])]);const preset=document.createElement('div');preset.className='form-wide';root.append(preset);const presetFields=()=>{preset.replaceChildren();const tool=tools.find(t=>t.id===(op.tool_id??p.active_tool));if(tool)localField(preset,'Operation preset',op,'preset_id','id',[['','Tool default preset'],...tool.presets.map(v=>[String(v.id),v.name])]);else{const note=document.createElement('p');note.textContent=`Legacy tool: ${p.tool.name}`;preset.append(note)}};choose.onchange=()=>{op.tool_id=choose.value===''?null:Number(choose.value);op.preset_id=null;presetFields();updateInheritance()};presetFields();const library=document.createElement('button');library.textContent='Choose from tool library…';library.onclick=()=>openTools('operation');root.append(library);
+  root=operationFields('tool');const kinds=operationKinds(op.strategy);const tools=p.tool_library.tools.filter(t=>t.id===op.tool_id||(t.uses.includes(p.process)&&kinds.includes(t.kind)&&!toolIssue(t)));const choose=localField(root,'Operation tool',op,'tool_id','id',[['','Use setup default'],...tools.map(t=>[String(t.id),`T${t.post.number} · ${t.name}`])]);const preset=document.createElement('div');preset.className='form-wide';root.append(preset);const presetFields=()=>{preset.replaceChildren();const tool=tools.find(t=>t.id===(op.tool_id??p.active_tool));if(tool)localField(preset,'Operation preset',op,'preset_id','id',[['','Tool default preset'],...tool.presets.map(v=>[String(v.id),v.name])]);else{const note=document.createElement('p');note.textContent=`Legacy tool: ${p.tool.name}`;preset.append(note)}};choose.onchange=()=>{op.tool_id=choose.value===''?null:Number(choose.value);op.preset_id=null;presetFields();updateInheritance()};presetFields();const library=document.createElement('button');library.textContent='Choose from tool library…';library.onclick=()=>openTools('operation');root.append(library);
   root=operationFields('passes');
   if(isSurface(op.strategy)){
    const settings=op.settings;
@@ -298,16 +298,131 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
    if(values.chamfer_tip_depth!=null&&depth)managedField(depth,values.chamfer_tip_depth);
    vWidth.textContent=values.chamfer_tip_depth==null?'Select a chamfer mill with a matching angle and sufficient cutting diameter.':`Calculated tip depth ${values.chamfer_tip_depth.toFixed(3)} mm below the upper edge.`;
   }else if(vWidth)vWidth.textContent=values.v_width?`At this penetration: ${Number(op.strategy==='chamfer'?(op.settings.chamfer_width??0.3):values.v_width).toFixed(3)} mm ${op.strategy==='chamfer'?'chamfer width per side':'V-groove width'}.`:'Choose a chamfer mill to resolve the cutting width.';for(const input of $('editor').querySelectorAll('[data-field-key]')){const key=input.dataset.fieldKey;if(input.dataset.managed)continue;if(key==='milling_mode'&&op.settings.milling_mode==null)input.value=values.milling_mode;if(['tool_id','preset_id'].includes(key)&&input.options){input.options[0].textContent=key==='tool_id'?`Setup default (${values.tool_name})`:`Tool default (${values.preset_name||'default preset'})`;input.dataset.inherited=String(input.value==='')}if(input.placeholder&&values[key]!==undefined){const unit=(input.getAttribute('aria-label')||'').split('·')[1]?.trim()||'';inheritedField(input,values[key],unit,['clearance','retract','start_depth'].includes(key)?'setup':'tool / default')}}}).catch(()=>{});}
+ function operationKinds(strategy){return strategy==='thread'?['thread_mill']:['engrave','chamfer'].includes(strategy)?['chamfer_mill']:isDrilling(strategy)?['drill']:isSurface(strategy)?['flat_end_mill','ball_end_mill']:strategy==='facing'?['flat_end_mill','face_mill']:['flat_end_mill']}
  function tools(){return api.project()?.tool_library.tools||[]}
- function toolTable(){const root=$('tool-table');root.replaceChildren();const query=$('library-search').value.toLowerCase(),type=$('library-type');if(type.options.length===1)for(const spec of api.catalog().tools)type.add(new Option(spec.label,spec.id));const rows=tools().filter(t=>(!type.value||t.kind===type.value)&&`${t.name} ${t.kind} ${t.vendor}`.toLowerCase().includes(query));for(const tool of rows){const tr=document.createElement('tr');const name=document.createElement('td');const line=document.createElement('div');line.className='table-name';line.innerHTML=icon(tool.kind==='drill'?'drill':tool.kind==='holder'?'library':tool.kind==='ball_end_mill'?'parallel_finish':'pocket');const label=document.createElement('span');label.textContent=`T${tool.post.number} · ${tool.name}`;line.append(label);name.append(line);tr.append(name);for(const text of [api.catalog().tools.find(t=>t.id===tool.kind)?.label||tool.kind,tool.geometry.diameter?`${tool.geometry.diameter.toFixed(2)} mm`:'—',String(tool.presets.length),tool.uses.map(processLabel).join(', ')]){const td=document.createElement('td');td.textContent=text;tr.append(td)}const td=document.createElement('td'),actions=document.createElement('div');actions.className='actions';for(const [title,fn] of [['Use',()=>useTool(tool)],['Edit',()=>editTool(tool.id)],['Duplicate',()=>api.task(async()=>{await api.edit({kind:'duplicate_tool',id:tool.id});api.render()})]]){const b=document.createElement('button');b.textContent=title;b.onclick=fn;actions.append(b)}td.append(actions);tr.append(td);tr.ondblclick=()=>editTool(tool.id);root.append(tr)}if(!rows.length)empty(root,'No matching tools. Create a definition or import a library.',6)}
- async function openTools(context='setup'){toolContext=context;await api.task(async()=>{if(!tools().length){await api.edit({kind:'initialize_tools'});if(context==='operation'&&Number.isInteger(operationDraft?.index))operationDraft.expected=copy(api.project().operations[operationDraft.index])}toolTable();open('tool-library-dialog')})}
- function editTool(id){api.focusTool(id);api.renderLibrary();open('tool-editor-dialog')}
- function useTool(tool){if(toolContext==='operation'&&operationDraft){operationDraft.op.tool_id=tool.id;operationDraft.op.preset_id=tool.default_preset;drawOperation();tab('operation','tool');close('tool-library-dialog')}else api.task(async()=>{const p=api.project();p.active_tool=tool.id;p.active_preset=tool.default_preset;await api.changed();api.render();close('tool-library-dialog');api.status('Setup default tool selected')})}
+ function choosingForOperation(){
+  return toolContext==='operation'&&$('operation-dialog').open&&operationDraft;
+ }
+ function canUseTool(tool){
+  return !['holder','probe'].includes(tool.kind)&&tool.uses.includes(api.project().process)
+   &&(!choosingForOperation()||operationKinds(operationDraft.op.strategy).includes(tool.kind));
+ }
+ function toolIssue(tool){
+  const issues=api.presentation().tool_issues;
+  return issues?.[tool.id]||(tool.holder!=null&&issues?.[tool.holder]?'Check the attached holder.':'');
+ }
+ function toolTable(){
+  const root=$('tool-table');root.replaceChildren();
+  const issues=api.presentation().tool_issues||{};
+  const count=Object.keys(issues).length;
+  const summary=$('library-status');
+  summary.hidden=!count;
+  summary.textContent=count?`${count} invalid ${count===1?'entry':'entries'} · correct or delete before export.`:'';
+
+  const query=$('library-search').value.toLowerCase(),type=$('library-type');
+  if(type.options.length===1)for(const spec of api.catalog().tools)type.add(new Option(spec.label,spec.id));
+  const rows=tools().filter(t=>(!type.value||t.kind===type.value)&&`T${t.post.number} ${t.name} ${t.kind} ${t.vendor}`.toLowerCase().includes(query));
+  for(const tool of rows){
+   const tr=document.createElement('tr'),name=document.createElement('td'),line=document.createElement('div');
+   tr.dataset.libraryId=tool.id;line.className='table-name';
+   line.innerHTML=icon(tool.kind==='drill'?'drill':tool.kind==='holder'||tool.kind==='probe'?'library':tool.kind==='ball_end_mill'?'parallel_finish':'pocket');
+   const label=document.createElement('span');label.textContent=`T${tool.post.number} · ${tool.name}`;
+   line.append(label);name.append(line);tr.append(name);
+   const issue=toolIssue(tool);
+   if(issue){
+    const warning=document.createElement('div');warning.className='tool-warning';warning.textContent=issue;name.append(warning);
+   }
+   const diameter=tool.geometry.diameter??tool.geometry.body_diameter;
+   for(const text of [api.catalog().tools.find(t=>t.id===tool.kind)?.label||tool.kind,diameter!=null?`${diameter.toFixed(2)} mm`:'—',tool.kind==='holder'?'—':String(tool.presets.length),tool.uses.map(processLabel).join(', ')]){
+    const td=document.createElement('td');td.textContent=text;tr.append(td);
+   }
+   const td=document.createElement('td'),actions=document.createElement('div');actions.className='actions';
+   const button=(title,fn,disabled=false)=>{
+    const b=document.createElement('button');b.type='button';b.textContent=title;b.onclick=fn;b.disabled=disabled;
+    if(disabled)b.title=issue;
+    if(title==='Delete')b.className='danger-action';
+    actions.append(b);
+   };
+   if(canUseTool(tool))button('Use',()=>useTool(tool),!!issue);
+   button('Edit',()=>editTool(tool.id));
+   button('Duplicate',()=>duplicateTool(tool),!!issue);
+   button('Delete',()=>removeTool(tool));
+   td.append(actions);tr.append(td);
+   tr.ondblclick=event=>{if(!event.target.closest('button'))editTool(tool.id)};
+   root.append(tr);
+  }
+  if(!rows.length)empty(root,'No matching tools. Create a definition or import a library.',6);
+ }
+ function libraryNotice(text,dialog=$('tool-library-dialog')){
+  dialog.querySelector('.library-notice')?.remove();
+  const notice=document.createElement('div');notice.className='library-notice';
+  notice.setAttribute('role','status');notice.textContent=text;dialog.append(notice);
+  setTimeout(()=>notice.remove(),4000);
+ }
+ function clearLibraryMessage(){
+  $('tool-library-dialog').querySelector('.dialog-message').hidden=true;
+ }
+ async function importLibrary(data,prefix){
+  const replace=$('replace-library').checked;
+  if(replace&&tools().length&&!api.project().operations.length&&!await confirmAction({title:'Replace the project tool library?',message:'Existing entries will be removed. Check the imported controller bindings before use.',accept:'Replace',destructive:true}))return;
+  await api.edit({kind:'import_library',data,replace});
+  $('library-search').value='';$('library-type').value='';$('replace-library').checked=false;
+  clearLibraryMessage();toolTable();
+  libraryNotice(replace?'Library replaced. Check the controller bindings.':'Copies added with fresh local tool numbers.');
+  api.status(prefix+(replace?' · library replaced. Check controller bindings.':' · added copies with local controller bindings cleared.'));
+ }
+ async function openTools(context='setup'){
+  toolContext=context;
+  $('tool-setup').hidden=context==='operation';
+  await api.task(async()=>{
+   if(!tools().length&&(api.project().operations.length||context==='operation')){
+    await api.edit({kind:'initialize_tools'});
+    if(context==='operation'&&Number.isInteger(operationDraft?.index))operationDraft.expected=copy(api.project().operations[operationDraft.index]);
+   }
+   toolTable();open('tool-library-dialog');
+  });
+ }
+ function editTool(id){clearLibraryMessage();api.focusTool(id);api.renderLibrary();open('tool-editor-dialog')}
+ function duplicateTool(tool){
+  return api.task(async()=>{
+   await api.edit({kind:'duplicate_tool',id:tool.id});
+   const copy=tools().at(-1);
+   if($('tool-editor-dialog').open)editTool(copy.id);
+   else{$('library-search').value='';toolTable();$('tool-table').querySelector(`[data-library-id="${copy.id}"]`)?.scrollIntoView({block:'nearest'})}
+   api.status(`Duplicated as T${copy.post.number} · ${copy.name}`);
+  });
+ }
+ function removeTool(tool){
+  return api.task(async()=>{
+   if(choosingForOperation()&&(operationDraft.op.tool_id??api.project().active_tool)===tool.id)
+    throw Error('This operation draft uses the tool. Choose another tool first.');
+   if(!await confirmAction({title:`Delete T${tool.post.number} · ${tool.name}?`,message:'Remove this entry from the project library? You can undo the deletion.',accept:'Delete',destructive:true}))return;
+   await api.edit({kind:'remove_tool',id:tool.id});
+   close('tool-editor-dialog');
+   $('tool-library-dialog').querySelector('.dialog-message').hidden=true;
+   api.status(`Deleted T${tool.post.number} · ${tool.name}`);
+  });
+ }
+ function useTool(selected){
+  return api.task(async()=>{
+   const tool=tools().find(t=>t.id===selected.id);
+   if(!tool||!canUseTool(tool))throw Error('Choose a compatible tool for this operation.');
+   if(toolIssue(tool))throw Error(toolIssue(tool));
+   if(choosingForOperation()){
+    operationDraft.op.tool_id=tool.id;operationDraft.op.preset_id=tool.default_preset;
+    drawOperation();tab('operation','tool');
+   }else{
+    const p=api.project();p.active_tool=tool.id;p.active_preset=tool.default_preset;
+    await api.changed();api.render();api.status('Setup default tool selected');
+   }
+   close('tool-editor-dialog');close('tool-library-dialog');
+  });
+ }
  function empty(root,text,columns){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=columns;td.className='empty-row';td.textContent=text;tr.append(td);root.append(tr)}
  $('library-search').oninput=toolTable;$('library-type').onchange=toolTable;
  $('library-new-tool').onclick=()=>{const choose=$('create-tool-type');choose.replaceChildren();for(const spec of api.catalog().tools)choose.add(new Option(`${spec.group} · ${spec.label}`,spec.id));choose.value=$('library-type').value||'flat_end_mill';open('new-tool-dialog')};
  $('create-library-tool').onclick=()=>api.task(async()=>{await api.edit({kind:'add_library_tool',tool_kind:$('create-tool-type').value});const tool=tools().at(-1);$('library-type').value='';$('library-search').value='';toolTable();close('new-tool-dialog');editTool(tool.id);api.status('New tool added. Existing tools and operation assignments are retained.')});$('library-export').onclick=()=>api.task(async()=>api.download(await api.call('tool-library'),'tools.cam-tools.json'));
- $('library-save-device').onclick=()=>api.task(async()=>{const data=await api.call('tool-library');localStorage.setItem('oc-tool-library-v1',data);api.status('Tool library saved on this device')});$('library-open-device').onclick=()=>api.task(async()=>{const data=localStorage.getItem('oc-tool-library-v1');if(!data)throw Error('No saved device library. Save or import a library first.');await api.edit({kind:'import_library',data,replace:false});api.status('Saved tools added to this job with local controller bindings cleared')});
+ $('library-save-device').onclick=()=>api.task(async()=>{const data=await api.call('tool-library');localStorage.setItem('oc-tool-library-v1',data);clearLibraryMessage();libraryNotice('Tool library saved on this device');api.status('Tool library saved on this device')});$('library-open-device').onclick=()=>api.task(async()=>{const data=localStorage.getItem('oc-tool-library-v1');if(!data)throw Error('No saved device library. Save or import a library first.');await importLibrary(data,'Saved tools loaded')});
  function allMachines(){return [...(api.catalog().machines||[]).map((record,index)=>({id:`builtin-${index}`,source:'Template',record})),...customMachines.map(item=>({...item,source:'Device'}))]}
  function persistMachines(){localStorage.setItem('oc-machines-v1',JSON.stringify(customMachines))}
  async function restoreLibraries(){if(!customMachines.length)return;try{const records=await api.call('machine-records',{data:JSON.stringify({format_version:1,machines:customMachines.map(m=>m.record)})});customMachines=records.map((record,i)=>({id:customMachines[i].id||createId(),record}))}catch{customMachines=[];api.status('The saved device machine library could not be read. Import a valid library to restore it.',true)}}
@@ -370,5 +485,5 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
  function afterImport(role){close('import-dialog');if(prefs.autoFrame)api.viewport.fit(role==='part'?undefined:{model:api.project().workspace.at(-1).id});if(role==='part')setBrowser(false)}
  function homeIcons(){document.querySelectorAll('.process-card').forEach(card=>{const span=document.createElement('span');span.className='process-image';span.innerHTML=icon(card.dataset.process,'illustration');card.prepend(span)})}
  applyPreferences();paintIcons();
- return {submit,showFeatures,hideBrowser:()=>setBrowser(false),restoreLibraries,render,navigate,openOperation,newOperation,resumeOperation,openPlanning,openTools,openMachines,importMachine,afterImport,openVise,close,closeAll,homeIcons,applyPreferences,prefs:()=>prefs,openInspect,open,lookAtSetting};
+ return {libraryNotice,importLibrary,useTool,canUseTool,toolIssue,removeTool,duplicateTool,submit,showFeatures,hideBrowser:()=>setBrowser(false),restoreLibraries,render,navigate,openOperation,newOperation,resumeOperation,openPlanning,openTools,openMachines,importMachine,afterImport,openVise,close,closeAll,homeIcons,applyPreferences,prefs:()=>prefs,openInspect,open,lookAtSetting};
 }
