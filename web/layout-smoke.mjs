@@ -2,6 +2,13 @@ import {chromium} from 'playwright';import assert from 'node:assert/strict';impo
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
 try{for(const [width,height] of [[360,800],[390,844],[641,900],[768,1024],[1024,768],[1440,900]]){
  const context=await browser.newContext({viewport:{width,height}}),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(process.env.PWA_URL||'http://127.0.0.1:8081');await ready(page);assert.equal(await page.locator('.process-card').count(),9);await page.locator('#resume-workspace').click();
+ const active=page.locator('#ribbon-tabs [aria-selected=true]');
+ await active.focus();
+ for(const [key,category] of [['ArrowRight','2d'],['End','inspect'],['ArrowRight','setup'],['ArrowLeft','inspect'],['Home','setup']]){
+  await page.keyboard.press(key);
+  assert.equal(await active.getAttribute('data-category'),category);
+  assert.ok(await active.evaluate(el=>el===document.activeElement));
+ }
  const file=page.locator('.file-menu > summary');assert.ok((await file.boundingBox()).x<80);assert.ok((await page.locator('#home-button').boundingBox()).x<180);await file.click();assert.equal(await page.locator('#save').isVisible(),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#save').isVisible(),false);
  const canvas=await page.locator('#canvas').boundingBox();assert.ok(canvas.height>height*.45);if(width>=768)assert.ok(canvas.width>width*.45);if(width<700)assert.equal(await page.locator('#browser-panel').isVisible(),false);else assert.equal(await page.locator('#browser-panel').isVisible(),true);
  await section(page,'setup');assert.equal(await page.getByLabel('Stock X · mm',{exact:true}).isVisible(),true);assert.equal(await page.locator('#fit-stock').isVisible(),true);assert.equal(await page.getByLabel('Project name',{exact:true}).isVisible(),false);await closeDialogs(page);

@@ -19,6 +19,18 @@ try {
  await choice.selectOption('waterline_finish');
  assert.equal(await page.locator('#plan-angle').isVisible(),false);
  await choice.selectOption('cross_finish');
+ // Invalid settings must remain editable, including inside collapsed options.
+ for(const [id,value] of [['plan-angle','361'],['plan-top','-1'],['plan-backing',''],['plan-margin','10001']]){
+  const field=page.locator('#'+id),original=await field.inputValue();
+  await field.fill(value);
+  await page.locator('#planning-options > summary').click();
+  await page.locator('#surface').click();
+  assert.ok(await field.evaluate(el=>el===document.activeElement&&el.getAttribute('aria-invalid')==='true'));
+  assert.equal(await choice.inputValue(),'cross_finish');
+  assert.equal(await page.locator('#planning-dialog .dialog-message').isVisible(),true);
+  await field.fill(original);
+  assert.equal(await page.locator('#planning-dialog .dialog-message').isVisible(),false);
+ }
  await page.locator('#plan-angle').fill('32');
  await page.locator('#surface').click();
  await page.locator('#status').filter({hasText:'Operations planned'}).waitFor({timeout:60000});
@@ -38,6 +50,12 @@ try {
  await passes.click();
  const angle=page.locator('#editor').getByLabel('Pass angle · °',{exact:true});
  assert.equal(await angle.inputValue(),'32');
+ await angle.fill('-361');
+ await page.getByRole('tab',{name:'Operation',exact:true}).click();
+ await page.locator('#save-operation').click();
+ assert.equal(await passes.getAttribute('aria-selected'),'true');
+ assert.ok(await angle.evaluate(el=>document.activeElement===el));
+ assert.equal((await state(page)).operations[1].strategy,'cross_finish');
  await angle.fill('-15');
  await page.getByLabel('Pass direction',{exact:true}).selectOption('negative_x');
  await saveOperation(page);
@@ -64,6 +82,12 @@ try {
  assert.equal((await state(page)).operations[2].settings.surface_step,0.45);
  // A discarded draft for a new blank must not block planning on the fitted stock.
  await planning(page,{fit:true,replace:true});
+ await page.locator('#replace-operations').uncheck();
+ await page.locator('#surface').click();
+ await page.locator('#planning-dialog .dialog-message').filter({hasText:'Replace existing operations'}).waitFor();
+ await page.locator('#replace-operations').check();
+ await page.locator('#plan-angle').fill('-999');
+ await choice.selectOption('waterline_finish');
  await page.locator('#plan-top').fill('');
  await page.locator('#use-setup-stock').check();
  await page.locator('#surface').click();

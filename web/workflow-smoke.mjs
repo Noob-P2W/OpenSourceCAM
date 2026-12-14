@@ -6,6 +6,11 @@ try{
  assert.equal(await page.locator('[data-pane-target]').count(),0);const mount=new URL('../examples/models/mount.stl',import.meta.url).pathname;await importModel(page,mount);await section(page,'setup');await page.getByLabel('Stock X · mm',{exact:true}).fill('200');await page.locator('#fit-stock').click();await page.locator('#status').filter({hasText:'Stock fitted'}).waitFor();assert.equal(await page.getByLabel('Stock X · mm',{exact:true}).inputValue(),'90');
  // Apply and Save must fit changed allowances without a separate Fit click.
  const originalStock=(await state(page)).stock;
+ await page.locator('#fit-top').fill('');
+ await page.locator('[data-tabs=setup] [data-tab=machine]').click();
+ await page.locator('[data-go-pane=operations]').click();
+ assert.ok(await page.locator('#fit-top').evaluate(el=>el===document.activeElement));
+ assert.deepEqual((await state(page)).stock,originalStock);
  await page.locator('#stock-margin').fill('3');await page.locator('#fit-top').fill('1');await page.locator('#fit-backing').fill('2');await page.locator('#apply-stock').click();
  let allowanceState=await state(page);assert.equal(allowanceState.stock.width,originalStock.width-4);assert.equal(allowanceState.stock.thickness,originalStock.thickness+3);assert.deepEqual(allowanceState.stock_fit_allowances,[1,2]);assert.equal(allowanceState.stock_fit_margin,3);
  await page.locator('#stock-margin').fill('4');await page.locator('#fit-top').fill('2');await page.locator('#fit-backing').fill('3');await page.locator('[data-go-pane=operations]').click();await page.locator('#setup-dialog').waitFor({state:'hidden'});
