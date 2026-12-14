@@ -332,7 +332,7 @@ impl Session {
                 );
                 let id = tool.id;
                 library.tools.push(tool);
-                library.validate()?;
+                library.validate_changes(|new_id| new_id == id)?;
                 if candidate.operations.is_empty()
                     && tool_kind.process() == candidate.process
                     && !matches!(
@@ -364,24 +364,31 @@ impl Session {
                             | crate::tool_library::ToolKind::Probe
                     );
                 library.tools.push(tool);
-                library.validate()?;
-                if compatible {
+                library.validate_changes(|new_id| new_id == id)?;
+                if compatible && candidate.operations.is_empty() {
                     candidate.active_tool = Some(id);
                     candidate.active_preset = Some(preset);
                 }
             }
             Edit::RemoveTool { id } => {
                 candidate.tool_library.get(id)?;
-                if candidate.operations.iter().any(|op| {
-                    op.tool_id == Some(id)
-                        || (op.tool_id.is_none() && candidate.active_tool == Some(id))
-                }) || candidate
+                if let Some(op) = candidate
+                    .operations
+                    .iter()
+                    .find(|op| op.tool_id.or(candidate.active_tool) == Some(id))
+                {
+                    return Err(format!("Tool assigned to operation “{}”. Choose another tool for that operation first.", op.name));
+                }
+                if let Some(tool) = candidate
                     .tool_library
                     .tools
                     .iter()
-                    .any(|tool| tool.holder == Some(id))
+                    .find(|tool| tool.holder == Some(id) && tool.id != id)
                 {
-                    return Err("This tool is assigned to an operation or used as a holder; remove those assignments first".into());
+                    return Err(format!(
+                        "Holder used by T{} · {}. Change its Holder in Tool geometry first.",
+                        tool.post.number, tool.name
+                    ));
                 }
                 candidate.tool_library.tools.retain(|tool| tool.id != id);
                 if candidate.active_tool == Some(id) {
@@ -407,8 +414,10 @@ impl Session {
                             | crate::tool_library::ToolKind::Probe
                     );
                 tool.presets.push(preset);
-                candidate.tool_library.validate()?;
-                if compatible {
+                candidate
+                    .tool_library
+                    .validate_changes(|id| id == tool_id)?;
+                if compatible && candidate.operations.is_empty() {
                     candidate.active_tool = Some(tool_id);
                     candidate.active_preset = Some(id);
                 }
@@ -589,6 +598,10 @@ impl Session {
             }
             Edit::ImportLibrary { data, replace } => {
                 let library = crate::tool_library::ToolLibrary::from_json(data.as_bytes())?;
+                // Merging into a legacy job must preserve its implicit setup cutter.
+                if !replace && (candidate.part.is_some() || !candidate.operations.is_empty()) {
+                    candidate.ensure_tool_library();
+                }
                 crate::tool_library::import_into(&mut candidate, library, replace)?;
             }
             Edit::RemovePreset { tool_id, preset_id } => {

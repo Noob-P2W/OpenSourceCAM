@@ -266,3 +266,77 @@ fn example_tooling_is_valid_and_additive_without_rebinding_existing_tools() {
     session.apply(Edit::Undo).unwrap();
     assert_eq!(session.json().unwrap(), saved);
 }
+
+#[test]
+fn invalid_tool_does_not_lock_unrelated_library_edits_or_bypass_preflight() {
+    use opensourcecam::tool_library::{LibraryTool, ToolLibrary};
+    let mut p = Project::default();
+    p.ensure_tool_library();
+    let cutter = p.active_tool.unwrap();
+    let mut holder = LibraryTool::new(77, 77, ToolKind::Holder);
+    holder.geometry.insert("bore_diameter".into(), 2.);
+    p.tool_library.tools.push(holder);
+    let mut session = Session::new(p);
+    for edit in [
+        Edit::AddLibraryTool {
+            tool_kind: ToolKind::Probe,
+        },
+        Edit::DuplicateTool { id: cutter },
+        Edit::AddPreset { tool_id: cutter },
+        Edit::AddExampleTools,
+    ] {
+        session.apply(edit).unwrap();
+    }
+    assert_eq!(session.project().active_tool, Some(cutter));
+    assert_eq!(session.project().tool_library.entry_issues().len(), 1);
+    assert!(session.project().tool_library.entry_issues()[&77].contains("clamping"));
+    assert!(session.project().tool_library.validate().is_err());
+    assert!(session.run(Command::Generate).is_err());
+    assert!(session.run(Command::Export).is_err());
+    let before = session.json().unwrap();
+    assert!(session.apply(Edit::DuplicateTool { id: 77 }).is_err());
+    assert!(session.apply(Edit::RemoveTool { id: cutter }).is_err());
+    assert_eq!(before, session.json().unwrap());
+    session.apply(Edit::RemoveTool { id: 77 }).unwrap();
+    session.project().tool_library.validate().unwrap();
+    session.apply(Edit::Undo).unwrap();
+    assert_eq!(before, session.json().unwrap());
+
+    let mut full = ToolLibrary::milling_examples();
+    full.tools.resize(1000, full.tools[0].clone());
+    for (i, t) in full.tools.iter_mut().enumerate() {
+        t.id = 1 + i as u64;
+        t.post.number = 1 + i as u32;
+    }
+    let mut session = Session::new(Project {
+        tool_library: full,
+        ..Project::default()
+    });
+    assert!(session
+        .apply(Edit::AddLibraryTool {
+            tool_kind: ToolKind::Holder
+        })
+        .unwrap_err()
+        .contains("1,000"));
+    assert_eq!(session.project().tool_library.tools.len(), 1000);
+}
+
+#[test]
+fn merging_a_library_preserves_a_legacy_parts_setup_cutter() {
+    let mut session = Session::new(Project::default());
+    session.apply(Edit::ImportPart { part: part() }).unwrap();
+    assert!(session.project().tool_library.tools.is_empty());
+    let original = session.project().tool.clone();
+    session
+        .apply(Edit::ImportLibrary {
+            data: include_str!("../examples/tools.cam-tools.json").into(),
+            replace: false,
+        })
+        .unwrap();
+    let cutter = session.project().library_tool(None).unwrap().unwrap();
+    assert_eq!(cutter.dimension("diameter"), original.diameter);
+    assert_eq!(cutter.name, original.name);
+    session.project().tool_library.validate().unwrap();
+    session.apply(Edit::Undo).unwrap();
+    assert!(session.project().tool_library.tools.is_empty());
+}

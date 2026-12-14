@@ -527,3 +527,44 @@ fn export_checks_the_station_detour_not_the_replaced_direct_rapid() {
         assert!(post::gcode(&p).unwrap_err().contains("contacts fixture"));
     }
 }
+
+#[test]
+fn measured_probe_and_holder_profiles_are_consistent_in_both_previews() {
+    use opensourcecam::{
+        tool_library::Section,
+        tool_preview::{dimensions, meshes},
+    };
+    let mut probe = LibraryTool::new(1, 1, ToolKind::Probe);
+    let mut holder = LibraryTool::new(2, 2, ToolKind::Holder);
+    probe.geometry.insert("stylus_length".into(), 19.);
+    probe.geometry.insert("stylus_diameter".into(), 4.);
+    probe.holder = Some(2);
+    holder.geometry.insert("clamping_length".into(), 13.);
+    holder.shaft.push(Section {
+        height: 9.,
+        lower_diameter: 22.,
+        upper_diameter: 26.,
+    });
+    let mut library = ToolLibrary {
+        tools: vec![probe.clone(), holder.clone()],
+    };
+    library.validate().unwrap();
+    let has = |tool: &LibraryTool| meshes(tool, &library).into_iter().next().unwrap().vertices;
+    let holder_vertices = has(&holder);
+    assert!(holder_vertices.contains(&[3., 0., 13.]));
+    assert!(holder_vertices.contains(&[11., 0., 0.]));
+    assert!(holder_vertices.contains(&[13., 0., 9.]));
+    let assembly = has(&probe);
+    assert!(assembly.contains(&[10., 0., 19.]));
+    assert!(assembly.contains(&[11., 0., 60.]));
+    assert!(assembly.contains(&[13., 0., 69.]));
+    let ball = dimensions(&probe)
+        .into_iter()
+        .find(|d| d.key == "stylus_diameter")
+        .unwrap();
+    assert_eq!(ball.start, [-2., 0., 2.]);
+    library.tools[0]
+        .geometry
+        .insert("stylus_length".into(), 61.);
+    assert!(library.validate().unwrap_err().contains("Stylus"));
+}

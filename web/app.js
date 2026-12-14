@@ -88,7 +88,7 @@ let canUndo=false,canRedo=false,lastState,autosaved=false,fieldsDirty=false,fiel
 function scheduleFields(){clearTimeout(fieldTimer);fieldTimer=setTimeout(()=>{if(document.activeElement?.matches('input:not([type=checkbox]),textarea')){scheduleFields();return}task(async()=>{})},350)}
 function markFields(){fieldsDirty=true;clearIssueLocation();issuePanel.reset();$('show-simulation').checked=false;serializedProject=null;autosaved=false;path=null;simulation=null;clearStockRequests();pausePlayback();$('stats').textContent='Changed · generate to refresh';$('saved').textContent='Saving…';$('saved').dataset.state='saving';historyButtons();draw();scheduleFields()}
 function historyButtons(){if($('pick-finish'))$('pick-finish').disabled=busy||$('pick-finish').dataset.ready!=='true';$('fit-vise').disabled=busy||!project?.workspace.some(m=>m.kind==='vise');$('undo').disabled=busy||(!canUndo&&!fieldsDirty);$('redo').disabled=busy||fieldsDirty||!canRedo;const planned=project&&project.process!=='milling';for(const id of ['surface','plan','generate','export','simulate','nc-preview','add'])$(id).disabled=busy||planned;$('replace-library').disabled=busy||project?.operations.length>0;if(project?.operations.length)$('replace-library').checked=false;$('save-stock').disabled=busy||!simulation;$('play').disabled=busy||!path?.moves.length;$('simulation-requirement').hidden=!!path?.moves.length&&!path.stock_preview_error;$('simulation-requirement').textContent=path?.stock_preview_error||'Generate valid toolpaths to enable stock simulation.';for(const id of ['simulate','show-simulation'])$(id).disabled=busy||!path?.moves.length||!!path.stock_preview_error}
-function displayView(view){presentation={part_geometry_key:view.part_geometry_key,setup_allowances:view.setup_allowances,setup_margin:view.setup_margin,part_fingerprint:view.part_fingerprint,part_transform:view.part_transform,stock_outline:view.stock_outline,stock_definition:view.stock_definition,setup_issue:view.setup_issue,clamping_stock:view.clamping_stock};Object.defineProperty(project,'_display',{value:presentation,configurable:true});workspacePreview=view.workspace_preview||[];canUndo=view.can_undo;canRedo=view.can_redo}
+function displayView(view){presentation={tool_issues:view.tool_issues||{},part_geometry_key:view.part_geometry_key,setup_allowances:view.setup_allowances,setup_margin:view.setup_margin,part_fingerprint:view.part_fingerprint,part_transform:view.part_transform,stock_outline:view.stock_outline,stock_definition:view.stock_definition,setup_issue:view.setup_issue,clamping_stock:view.clamping_stock};Object.defineProperty(project,'_display',{value:presentation,configurable:true});workspacePreview=view.workspace_preview||[];canUndo=view.can_undo;canRedo=view.can_redo}
 function applyView(view){project=view.project;serializedProject=null;displayView(view)}
 let saveSequence=0;
 async function persist(){
@@ -129,7 +129,18 @@ async function changed(record=true,keepPresentation=false){
  operationSelection.clear();selectionAnchor=selected;viewport.controls.hoveredOperation=null;
  lastState=projectJSON();revision++;clearIssueLocation();issuePanel.reset();viewport.controls.hiddenOperations?.clear();path=null;simulation=null;clearStockRequests();pausePlayback();$('show-simulation').checked=false;$('nc-code').textContent='';$('planning-notes').textContent='';status('Project changed · generate to refresh paths');$('stats').textContent='Changed · generate to refresh';$('result').textContent='';updateGeometryState();refreshEditor();await persist();historyButtons();draw();scheduleGeneration();if(document.body.dataset.issues==='true'){const rev=revision;void engineCall('issues').then(list=>{if(rev===revision&&!path){issuePanel.scan(list);shell.render()}}).catch(()=>{})}
 }
-function field(parent,label,obj,key,type='number',choices,factor=1){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement(choices?'select':'input');input.setAttribute('aria-label',label);if(choices){for(const [value,name] of choices){const o=document.createElement('option');o.value=value;o.textContent=name;input.append(o)}}else{input.type=['optional','integer','optional-integer'].includes(type)?'number':type;if(input.type==='number')input.step=type.includes('integer')?'1':'any';if(type.startsWith('optional'))input.placeholder='Use default'}if(type==='checkbox')input.checked=obj[key];else input.value=typeof obj[key]==='number'?obj[key]/factor:obj[key]??'';const update=()=>{if(busy)return;obj[key]=type==='id'?(input.value===''?null:Number(input.value)):['optional','optional-integer'].includes(type)?(input.value===''?null:input.valueAsNumber*factor):['number','integer'].includes(type)?input.valueAsNumber*factor:type==='checkbox'?input.checked:input.value;if(obj===project&&key==='active_tool')project.active_preset=project.tool_library.tools.find(t=>t.id===project.active_tool)?.default_preset??null;if(key==='tool_id')obj.preset_id=null;markFields()};input.oninput=update;input.onchange=update;wrap.append(input);parent.append(wrap);input.dataset.fieldKey=key;attachHelp(input,key,label);return input}
+function field(parent,label,obj,key,type='number',choices,factor=1){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement(choices?'select':'input');input.setAttribute('aria-label',label);if(choices){for(const [value,name] of choices){const o=document.createElement('option');o.value=value;o.textContent=name;input.append(o)}}else{input.type=['optional','integer','optional-integer'].includes(type)?'number':type;if(input.type==='number')input.step=type.includes('integer')?'1':'any';if(type.startsWith('optional'))input.placeholder='Use default'}if(type==='checkbox')input.checked=obj[key];else input.value=typeof obj[key]==='number'?obj[key]/factor:obj[key]??'';// A temporarily empty numeric field cannot be serialized as a Rust number.
+ const incomplete=()=>input.type==='number'&&input.closest('#tool-library-dialog,#tool-editor-dialog')&&(
+  input.validity.badInput||(!type.startsWith('optional')&&input.value==='')||
+  (type.includes('integer')&&input.value!==''&&(!Number.isInteger(input.valueAsNumber)||input.valueAsNumber<0||input.valueAsNumber>4294967295)));
+ input.addEventListener('blur',()=>{
+  if(!incomplete())return;
+  input.value=obj[key]==null?'':obj[key]/factor;
+  if(input.dataset.dimension)drawToolPreview();
+  // A normal dialog error would move the button between pointerdown and click.
+  shell.libraryNotice('Incomplete number. Kept the last value for '+label+'.',input.closest('dialog'));
+ });
+ const update=()=>{if(busy||incomplete())return;obj[key]=type==='id'?(input.value===''?null:Number(input.value)):['optional','optional-integer'].includes(type)?(input.value===''?null:input.valueAsNumber*factor):['number','integer'].includes(type)?input.valueAsNumber*factor:type==='checkbox'?input.checked:input.value;if(obj===project&&key==='active_tool')project.active_preset=project.tool_library.tools.find(t=>t.id===project.active_tool)?.default_preset??null;if(key==='tool_id')obj.preset_id=null;markFields()};input.oninput=update;input.onchange=update;wrap.append(input);parent.append(wrap);input.dataset.fieldKey=key;attachHelp(input,key,label);return input}
 let operationSelection=new Set(),selectionAnchor=0;
 function selectedOperations(){return operationSelection.size?operationSelection:new Set(project?.operations[selected]?[selected]:[]);}
 function selectOperation(index,event={}){
@@ -355,9 +366,9 @@ function renderSetup(){
  const work=$('workholding');const openModels=new Set([...work.querySelectorAll('details[open]')].map(el=>el.dataset.modelId));work.replaceChildren();if(!project.workspace.length){const p=document.createElement('p');p.textContent='No reference models loaded. Import a vise, fixture or CNC reference geometry in Import.';work.append(p)}
  for(const model of project.workspace){const box=document.createElement('details');box.dataset.modelId=String(model.id);box.open=openModels.has(String(model.id));const summary=document.createElement('summary');summary.textContent=`${model.kind}: ${model.name}`;box.append(summary);field(box,'Visible',model.part,'visible','checkbox');field(box,'Coordinate frame',model,'frame','text',[['work','Work coordinates'],['machine','Machine coordinates']]);for(let i=0;i<3;i++){field(box,`${model.name} offset ${'XYZ'[i]} · mm`,model.part.offset,i);field(box,`${model.name} rotation ${'XYZ'[i]} · degrees`,model.rotation,i)}const remove=document.createElement('button');remove.textContent='Remove reference model';remove.onclick=()=>task(()=>sessionEdit({kind:'remove_workspace',id:model.id}));box.append(remove);work.append(box);if(model.kind==='vise'){const configure=document.createElement('button');configure.textContent=`${model.clamp?'Edit':'Set up'} clamping: ${model.name}`;configure.onclick=()=>viseUI.open(model.id);work.append(configure)}if(model.vise){const edit=document.createElement('button');edit.innerHTML='<span aria-hidden="true">↕</span> Reseat stock / edit jaw grip';edit.onclick=()=>shell.openVise(model);work.append(edit)}}
  const toolsRoot=$('tool-setup'),toolOpen=toolsRoot.querySelector('details')?.open;toolsRoot.replaceChildren();let tools=toolsRoot;if(!project.tool_library.tools.length){field(toolsRoot,'Tool name',project.tool,'name','text');tools=setupGroup(toolsRoot,'Tool dimensions & cutting data',toolOpen);for(const [k,n] of [['diameter','Tool diameter · mm'],['feed','Cut feed · mm/min'],['plunge','Plunge · mm/min'],['spindle_rpm','Spindle · RPM'],['step_down','Step down · mm'],['step_over','Step over · fraction']])field(tools,n,project.tool,k);const b=document.createElement('button');b.textContent='Create library tool from current tool';b.onclick=()=>task(()=>sessionEdit({kind:'initialize_tools'}));toolsRoot.append(b)}else{
- field(tools,'Active tool',project,'active_tool','id',[['','Choose a tool'],...project.tool_library.tools.filter(t=>t.uses.includes(project.process)).map(t=>[String(t.id),t.name])]);const tool=project.tool_library.tools.find(t=>t.id===project.active_tool);if(tool){if(!tool.presets.some(p=>p.id===project.active_preset)){const hint=document.createElement('p');hint.textContent='Select a cutting preset before planning.';tools.append(hint)}field(tools,'Cutting preset',project,'active_preset','id',[['','Choose a preset'],...tool.presets.map(p=>[String(p.id),p.name])]);tools=setupGroup(toolsRoot,'Tool dimensions & cutting data',toolOpen);for(const key of ['diameter','flute_length','stickout'])if(key in tool.geometry)field(tools,`${key.replaceAll('_',' ')} · mm`,tool.geometry,key);const preset=tool.presets.find(p=>p.id===project.active_preset);if(preset)for(const key of ['cut_feed','plunge_feed','spindle_rpm','step_down','step_over'])if(key in preset.values)field(tools,({cut_feed:'Cut feed · mm/min',plunge_feed:'Plunge feed · mm/min',spindle_rpm:'Spindle · RPM',step_down:'Step down · mm',step_over:'Step over · %'})[key],preset.values,key)} }
+ field(tools,'Active tool',project,'active_tool','id',[['','Choose a tool'],...project.tool_library.tools.filter(t=>!['holder','probe'].includes(t.kind)&&t.uses.includes(project.process)&&!presentation.tool_issues?.[t.id]&&!presentation.tool_issues?.[t.holder]).map(t=>[String(t.id),t.name])]);const tool=project.tool_library.tools.find(t=>t.id===project.active_tool);if(tool&&!['holder','probe'].includes(tool.kind)){if(!tool.presets.some(p=>p.id===project.active_preset)){const hint=document.createElement('p');hint.textContent='Select a cutting preset before planning.';tools.append(hint)}field(tools,'Cutting preset',project,'active_preset','id',[['','Choose a preset'],...tool.presets.map(p=>[String(p.id),p.name])]);tools=setupGroup(toolsRoot,'Tool dimensions & cutting data',toolOpen);for(const key of ['diameter','flute_length','stickout'])if(key in tool.geometry)field(tools,`${key.replaceAll('_',' ')} · mm`,tool.geometry,key);const preset=tool.presets.find(p=>p.id===project.active_preset);if(preset)for(const key of ['cut_feed','plunge_feed','spindle_rpm','step_down','step_over'])if(key in preset.values)field(tools,({cut_feed:'Cut feed · mm/min',plunge_feed:'Plunge feed · mm/min',spindle_rpm:'Spindle · RPM',step_down:'Step down · mm',step_over:'Step over · %'})[key],preset.values,key)} }
 }
-$('tools-file').onchange=()=>task(async()=>{const f=$('tools-file').files[0];if(!f)return;$('tools-file').value='';if(f.size>8*1024*1024)throw Error('Tool library exceeds 8 MiB');await sessionEdit({kind:'import_library',data:await f.text(),replace:$('replace-library').checked});status('Tool library imported. Select an active tool and cutting preset in Setup.')});
+$('tools-file').onchange=()=>task(async()=>{const f=$('tools-file').files[0];if(!f)return;$('tools-file').value='';if(f.size>8*1024*1024)throw Error('Tool library exceeds 8 MiB');await shell.importLibrary(await f.text(),'Tool library imported')});
 
 // Display the selected original triangles; do not invent walls or floors.
 function featureHighlight(feature,outline=feature.outline){
@@ -597,19 +608,35 @@ function renderLibrary(){
  const root=$('tool-library-editor'),open=new Set([...root.querySelectorAll('details[open]')].map(el=>el.querySelector('summary')?.textContent));root.replaceChildren();
  const unitLabel=document.createElement('label');unitLabel.textContent='Tool display units';const unitSelect=document.createElement('select');unitSelect.setAttribute('aria-label','Tool display units');unitSelect.add(new Option('Millimetres','mm'));unitSelect.add(new Option('Inches','in'));unitSelect.value=toolUnits;unitSelect.onchange=()=>{toolUnits=unitSelect.value;renderLibrary()};unitLabel.append(unitSelect);root.append(unitLabel);
  const parameterField=(parent,parameter,object,dimension=false)=>{let unit=parameter.unit,factor=1;if(toolUnits==='in'){const converted={'mm':['in',25.4],'mm/min':['in/min',25.4],'mm/s':['in/s',25.4],'mm3/s':['in3/s',25.4**3]}[unit];if(converted)[unit,factor]=converted}const input=field(parent,`${parameter.label} · ${unit}`,object,parameter.key,'number',undefined,factor);if(!dimension&&['ramp_spindle_rpm','transition_feed'].includes(parameter.key)){input.disabled=true;const note=document.createElement('small');note.className='note';note.textContent=parameter.key==='ramp_spindle_rpm'?'Stored for library portability. Entry uses the operation spindle speed.':'Stored for library portability. Links use the operation cutting feed.';input.parentElement.append(note);}if(dimension){if(Number.isFinite(input.valueAsNumber))input.value=Number(input.valueAsNumber.toFixed(6));input.dataset.dimension=parameter.key;
-  input.addEventListener('input',()=>resetToolPreview('Editing geometry · preview updates after saving.',true));
+  input.addEventListener('input',()=>{if(input.value!=='')resetToolPreview('Editing geometry · preview updates after saving.',true)});
   input.addEventListener('focus',()=>{toolDimensionKey=parameter.key;toolViewport.setView('front');drawToolPreview()});input.addEventListener('pointerenter',()=>{if(!document.activeElement?.matches('[data-dimension]')){toolDimensionKey=parameter.key;drawToolPreview()}})}};
  const actions=document.createElement('div');actions.className='library-actions';const kind=document.createElement('select');kind.setAttribute('aria-label','New tool type');for(const spec of catalog.tools)kind.add(new Option(`${spec.group} · ${spec.label}`,spec.id));kind.value='flat_end_mill';actions.append(kind);const add=document.createElement('button');add.textContent='Add tool';add.onclick=()=>task(async()=>{await sessionEdit({kind:'add_library_tool',tool_kind:kind.value});toolSearch='';toolFocus=project.tool_library.tools.at(-1)?.id;renderLibrary()});actions.append(add);const save=document.createElement('button');save.textContent='Save tool library';save.onclick=()=>task(async()=>{download(await call('tool-library'),'tools.cam-tools.json');status('Tool library downloaded')});actions.append(save);root.append(actions);
  const search=document.createElement('input');search.type='search';search.placeholder='Search name, type or vendor';search.setAttribute('aria-label','Search tool library');search.value=toolSearch;root.append(search);const choose=document.createElement('select');choose.setAttribute('aria-label','Edit library tool');root.append(choose);const body=document.createElement('div');root.append(body);
  const selectTools=()=>{choose.replaceChildren();const matches=project.tool_library.tools.filter(t=>`${t.name} ${t.kind} ${t.vendor}`.toLowerCase().includes(toolSearch.toLowerCase()));for(const tool of matches)choose.add(new Option(`T${tool.post.number} · ${tool.name}`,String(tool.id)));if(matches.some(t=>t.id===(toolFocus??project.active_tool)))choose.value=String(toolFocus??project.active_tool);toolFocus=choose.value?Number(choose.value):null;renderTool()};
  const renderTool=()=>{
   body.replaceChildren();const tool=project.tool_library.tools.find(t=>t.id===toolFocus);if(!tool){const p=document.createElement('p');p.textContent='No matching tools. Add a definition above or import a tool library.';body.append(p);resetToolPreview('');$('tool-canvas').hidden=true;return}$('tool-canvas').hidden=false;const group=title=>setupGroup(body,title,open.has(title));const spec=catalog.tools.find(s=>s.id===tool.kind);if($('library-editor').open)loadToolPreview(tool.id);
-  field(body,'Library tool name',tool,'name','text');const note=document.createElement('p');note.textContent=`${spec?.label||tool.kind} · ${tool.presets.length} cutting presets`;body.append(note);
-  let box=group('Tool identity & workspace use');for(const key of ['description','vendor','product_id','product_link','material'])field(box,key.replaceAll('_',' '),tool,key,'text');field(box,'Flutes',tool,'flutes','integer');const spin=field(box,'Spindle rotation',tool,'clockwise','text',[['cw','Clockwise · M3'],['ccw','Counterclockwise · M4']]);spin.value=tool.clockwise?'cw':'ccw';spin.oninput=spin.onchange=()=>{tool.clockwise=spin.value==='cw';markFields()};field(box,'Center cutting',tool,'center_cutting','checkbox');for(const process of catalog.processes){const label=document.createElement('label');label.className='inline-check';const input=document.createElement('input');input.type='checkbox';input.checked=tool.uses.includes(process.id);input.onchange=()=>task(async()=>{tool.uses=input.checked?[...new Set([...tool.uses,process.id])]:tool.uses.filter(id=>id!==process.id);await changed();render()});label.append(input,document.createTextNode(process.label));box.append(label)}
+  const holder=tool.kind==='holder',probe=tool.kind==='probe';
+  const issue=shell?.toolIssue(tool);
+  field(body,'Library tool name',tool,'name','text');
+  const note=document.createElement('p');
+  note.textContent=holder?'Holder · attach this entry in a tool’s Tool geometry section.':
+   probe?'Probe · geometry and measurement presets only. Probing cycles are unavailable.':
+   `${spec?.label||tool.kind} · ${tool.presets.length} cutting presets`;
+  body.append(note);
+  if(issue){
+   const warning=document.createElement('p');warning.className='tool-warning';warning.setAttribute('role','status');
+   warning.textContent=issue;body.append(warning);
+  }
+  let box=group('Tool identity & workspace use');for(const key of ['description','vendor','product_id','product_link','material'])field(box,key.replaceAll('_',' '),tool,key,'text');if(!holder&&!probe||tool.flutes<1||tool.flutes>1000)field(box,'Flutes',tool,'flutes','integer');if(!holder&&!probe){const spin=field(box,'Spindle rotation',tool,'clockwise','text',[['cw','Clockwise · M3'],['ccw','Counterclockwise · M4']]);spin.value=tool.clockwise?'cw':'ccw';spin.oninput=spin.onchange=()=>{tool.clockwise=spin.value==='cw';markFields()};field(box,'Center cutting',tool,'center_cutting','checkbox')}for(const process of catalog.processes){const label=document.createElement('label');label.className='inline-check';const input=document.createElement('input');input.type='checkbox';input.checked=tool.uses.includes(process.id);input.onchange=()=>task(async()=>{tool.uses=input.checked?[...new Set([...tool.uses,process.id])]:tool.uses.filter(id=>id!==process.id);await changed();render()});label.append(input,document.createTextNode(process.label));box.append(label)}
   box=group('Tool geometry');
   const assembly=spec?.geometry.some(p=>p.key==='stickout');
   for(const parameter of spec?.geometry||[]){
    parameterField(box,parameter,tool.geometry,true);
+   if(probe&&parameter.key==='stylus_length'||holder&&parameter.key==='gauge_length'){
+    const help=document.createElement('small');help.className='note';
+    help.textContent=probe?'Ball tip to the start of the probe body.':'Holder face to gauge line.';
+    box.lastElementChild.append(help);
+   }
    if(assembly&&['stickout','gauge_length'].includes(parameter.key)){
     const note=document.createElement('small');
     note.className='note';
@@ -632,12 +659,77 @@ function renderLibrary(){
    gauge.addEventListener('input',checkLength);
    checkLength();
   }
-  if(tool.kind!=='holder')field(box,'Holder',tool,'holder','id',[['','No holder'],...project.tool_library.tools.filter(t=>t.kind==='holder'&&t.id!==tool.id).map(t=>[String(t.id),t.name])]);
-  box=group('Shaft sections');tool.shaft.forEach((section,index)=>{const sectionBox=setupGroup(box,`Section ${index+1}`,false);basicFields(sectionBox,section);const remove=document.createElement('button');remove.textContent='Remove shaft section';remove.onclick=()=>task(async()=>{tool.shaft.splice(index,1);await changed();render()});sectionBox.append(remove)});const shaft=document.createElement('button');shaft.textContent='Add shaft section';shaft.onclick=()=>task(async()=>{tool.shaft.push({height:10,lower_diameter:tool.geometry.shank_diameter||tool.geometry.diameter||6,upper_diameter:tool.geometry.shank_diameter||tool.geometry.diameter||6});await changed();render()});box.append(shaft);
-  box=group('Cutting presets');field(box,'Default cutting preset',tool,'default_preset','id',tool.presets.map(p=>[String(p.id),p.name]));for(const preset of tool.presets){const fields=setupGroup(box,preset.name,false);field(fields,'Preset name',preset,'name','text');field(fields,'Preset material',preset,'material','text');field(fields,'Feed mode',preset,'feed_mode','text',[['per_minute','Per minute'],['per_tooth','Per tooth'],['per_revolution','Per revolution']]);field(fields,'Preset coolant',preset,'coolant','text',[['off','Off'],['flood','Flood']]);field(fields,'Constant surface speed',preset,'constant_surface_speed','checkbox');for(const parameter of spec?.cutting||[])parameterField(fields,parameter,preset.values);field(fields,'Relative extrusion',preset,'relative_extrusion','checkbox');for(const strategy of catalog.strategies||[]){const label=document.createElement('label');label.className='inline-check';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=preset.strategies.includes(strategy.id);checkbox.onchange=()=>task(async()=>{preset.strategies=checkbox.checked?[...new Set([...preset.strategies,strategy.id])]:preset.strategies.filter(id=>id!==strategy.id);await changed();render()});label.append(checkbox,document.createTextNode(strategy.label));fields.append(label)}const remove=document.createElement('button');remove.textContent='Delete this preset';remove.onclick=()=>task(()=>sessionEdit({kind:'remove_preset',tool_id:tool.id,preset_id:preset.id}));fields.append(remove)}
-  const addPreset=document.createElement('button');addPreset.textContent='Duplicate default preset';addPreset.onclick=()=>task(()=>sessionEdit({kind:'add_preset',tool_id:tool.id}));box.append(addPreset);
-  box=group('Tool postprocessor settings');for(const [key,value] of Object.entries(tool.post)){if(Array.isArray(value)){for(let i=0;i<value.length;i++)field(box,`Mount offset ${'XYZ'[i]} · mm`,value,i)}else field(box,key.replaceAll('_',' '),tool.post,key,typeof value==='boolean'?'checkbox':typeof value==='string'?'text':value===null||['turning_offset','length_offset','diameter_offset','pocket'].includes(key)?'optional-integer':'number')}
-  const buttons=document.createElement('div');buttons.className='library-actions';for(const [label,action] of [['Use this tool',null],['Duplicate tool','duplicate_tool'],['Delete tool','remove_tool']]){const b=document.createElement('button');b.textContent=label;b.onclick=()=>task(async()=>{if(action){await sessionEdit({kind:action,id:tool.id});toolSearch='';toolFocus=action==='duplicate_tool'?project.tool_library.tools.at(-1)?.id:project.active_tool;renderLibrary()}else{project.active_tool=tool.id;project.active_preset=tool.default_preset;await changed();render();status('Active tool and default cutting preset selected')}});buttons.append(b)}body.append(buttons);
+  if(!holder||tool.holder!=null)field(box,'Holder',tool,'holder','id',[['','No holder'],...project.tool_library.tools.filter(t=>t.kind==='holder'&&t.id!==tool.id).map(t=>[String(t.id),t.name])]);
+  const sectionName=holder?'holder':probe?'body':'shaft';
+  box=group(holder?'Holder profile':probe?'Probe body profile':'Shaft sections');
+  tool.shaft.forEach((section,index)=>{
+   const sectionBox=setupGroup(box,`Section ${index+1}`,true);
+   for(const [key,label] of [['height','Height'],['lower_diameter','Lower diameter'],['upper_diameter','Upper diameter']])
+    parameterField(sectionBox,{key,label,unit:'mm'},section);
+   const remove=document.createElement('button');remove.textContent=`Remove ${sectionName} section`;remove.onclick=()=>task(async()=>{tool.shaft.splice(index,1);await changed();render()});sectionBox.append(remove)});const shaft=document.createElement('button');shaft.textContent=`Add ${sectionName} section`;shaft.onclick=()=>task(async()=>{const diameter=tool.shaft.at(-1)?.upper_diameter||tool.geometry.shaft_diameter||tool.geometry.body_diameter||tool.geometry.diameter||6;tool.shaft.push({height:10,lower_diameter:diameter,upper_diameter:diameter});await changed();render()});box.append(shaft);
+  // Legacy drafts may already carry milling-only settings on a non-cutting item.
+  if(!spec?.rotates&&tool.presets.some(p=>p.strategies.length||p.constant_surface_speed&&spec?.group!=='Turning'||p.feed_mode!=='per_minute'&&spec?.group!=='Turning')){
+   const repair=document.createElement('button');repair.textContent='Clear incompatible machining settings';
+   repair.onclick=()=>task(async()=>{
+    for(const preset of tool.presets){
+     preset.strategies=[];
+     if(spec?.group!=='Turning'){preset.constant_surface_speed=false;preset.feed_mode='per_minute'}
+    }
+    await changed();render();
+   });body.append(repair);
+  }
+  if(!holder||tool.presets.length>1||tool.presets.some(p=>!p.name.trim())){
+   box=group(holder?'Stored presets':probe?'Probe settings':'Cutting presets');
+   field(box,probe?'Default probe preset':'Default cutting preset',tool,'default_preset','id',tool.presets.map(p=>[String(p.id),p.name]));
+   for(const preset of tool.presets){
+    const fields=setupGroup(box,preset.name||'Unnamed preset',probe);
+    field(fields,'Preset name',preset,'name','text');
+    if(!holder&&!probe){
+     field(fields,'Preset material',preset,'material','text');
+     if(spec?.rotates||spec?.group==='Turning')field(fields,'Feed mode',preset,'feed_mode','text',[['per_minute','Per minute'],['per_tooth','Per tooth'],['per_revolution','Per revolution']]);
+     field(fields,'Preset coolant',preset,'coolant','text',[['off','Off'],['flood','Flood']]);
+     if(spec?.group==='Turning'||preset.constant_surface_speed)field(fields,'Constant surface speed',preset,'constant_surface_speed','checkbox');
+     if(tool.kind==='printing_head')field(fields,'Relative extrusion',preset,'relative_extrusion','checkbox');
+    }
+    for(const parameter of spec?.cutting||[])parameterField(fields,parameter,preset.values);
+    if(spec?.rotates)for(const strategy of catalog.strategies||[]){
+     const label=document.createElement('label');label.className='inline-check';
+     const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=preset.strategies.includes(strategy.id);
+     checkbox.onchange=()=>task(async()=>{
+      preset.strategies=checkbox.checked?[...new Set([...preset.strategies,strategy.id])]:preset.strategies.filter(id=>id!==strategy.id);
+      await changed();render();
+     });
+     label.append(checkbox,document.createTextNode(strategy.label));fields.append(label);
+    }
+    if(tool.presets.length>1){
+     const remove=document.createElement('button');remove.textContent='Delete this preset';
+     remove.onclick=()=>task(()=>sessionEdit({kind:'remove_preset',tool_id:tool.id,preset_id:preset.id}));
+     fields.append(remove);
+    }
+   }
+   if(!holder){
+    const addPreset=document.createElement('button');addPreset.textContent='Duplicate default preset';
+    addPreset.onclick=()=>task(()=>sessionEdit({kind:'add_preset',tool_id:tool.id}));box.append(addPreset);
+   }
+  }
+  box=group(holder?'Holder identification':probe?'Probe identification':'Tool postprocessor settings');
+  for(const [key,value] of Object.entries(tool.post)){
+   if((holder||probe)&&!issue&&!['number','comment','connector',...(probe?['length_offset','pocket','manual_change','mount_offset']:[])].includes(key))continue;
+   if(Array.isArray(value)){
+    for(let i=0;i<value.length;i++)parameterField(box,{key:i,label:`Mount offset ${'XYZ'[i]}`,unit:'mm'},value);
+   }else field(box,key.replaceAll('_',' '),tool.post,key,typeof value==='boolean'?'checkbox':typeof value==='string'?'text':
+    value===null||['turning_offset','length_offset','diameter_offset','pocket'].includes(key)?'optional-integer':key==='power_scale_max'?'number':'integer');
+  }
+  const buttons=document.createElement('div');buttons.className='library-actions';
+  const action=(title,callback)=>{
+   const b=document.createElement('button');b.textContent=title;b.onclick=()=>callback(tool);buttons.append(b);
+  };
+  if(shell?.canUseTool(tool))action('Use this tool',shell.useTool);
+  if(shell){
+   action('Duplicate tool',shell.duplicateTool);
+   action('Delete tool',shell.removeTool);
+  }
+  body.append(buttons);
  };
  choose.onchange=()=>{toolFocus=Number(choose.value);renderTool()};search.oninput=()=>{toolSearch=search.value;selectTools()};selectTools();
 }

@@ -19,7 +19,7 @@ pub fn catalog() -> String {
     let processes: Vec<_> = Process::ALL.iter().map(|p| serde_json::json!({"id":p,"label":p.label(),"description":p.description(),"ready":p.supports_toolpaths(),"planned":p.planned_operations()})).collect();
     let tools: Vec<_> = ToolKind::ALL.iter().map(|kind| {
         let parameters = |specs: Vec<crate::tool_library::Parameter>| -> Vec<_> { specs.iter().map(|p| serde_json::json!({"key":p.key,"label":p.label,"unit":p.unit,"min":p.min,"max":p.max})).collect() };
-        serde_json::json!({"id":kind,"label":kind.label(),"group":kind.group(),"process":kind.process(),"geometry":parameters(kind.geometry()),"cutting":parameters(kind.cutting())})
+        serde_json::json!({"id":kind,"label":kind.label(),"group":kind.group(),"rotates":kind.rotates(),"process":kind.process(),"geometry":parameters(kind.geometry()),"cutting":parameters(kind.cutting())})
     }).collect();
     serde_json::json!({"processes":processes,"tools":tools,"machines":crate::machine_library::builtins(),"posts":crate::post::PostProcessor::ALL.iter().map(|p|serde_json::json!({"id":p,"label":p.label(),"cubic_splines":p.supports_splines()})).collect::<Vec<_>>(),"strategies":crate::model::Strategy::ALL.iter().map(|s| serde_json::json!({"id":s,"label":s.label()})).collect::<Vec<_>>()}).to_string()
 }
@@ -141,6 +141,7 @@ impl WebSession {
             stock_outline: Vec<[f64; 3]>,
             stock_definition: crate::blank::StockDefinition,
             setup_issue: Option<String>,
+            tool_issues: std::collections::BTreeMap<u64, String>,
             clamping_stock: Option<crate::import::Mesh>,
         }
         // Keep only current geometries: cached keys never retain old history meshes.
@@ -276,6 +277,7 @@ impl WebSession {
             },
             setup_allowances: self.inner.project().fit_allowances(),
             setup_margin: self.inner.project().stock_fit_margin.unwrap_or(5.),
+            tool_issues: self.inner.project().tool_library.entry_issues(),
             part_fingerprint: self.cached_part_key(),
             part_geometry_key: self
                 .inner

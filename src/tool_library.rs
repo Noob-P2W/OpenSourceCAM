@@ -915,7 +915,12 @@ impl ToolLibrary {
             .ok_or_else(|| format!("Library tool {id} not found"))
     }
     pub fn next_id(&self) -> u64 {
-        self.tools.iter().map(|t| t.id).max().unwrap_or(0) + 1
+        self.tools
+            .iter()
+            .map(|t| t.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
     }
     pub fn next_number(&self, process: Process) -> u32 {
         self.next_number_for(&[process])
@@ -931,15 +936,46 @@ impl ToolLibrary {
             .unwrap_or(9999)
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_changes(|_| true)
+    }
+
+    // Draft edits may coexist with unfinished definitions. Always check the
+    // library bounds and IDs. Validate changed records against the entire table.
+    pub(crate) fn validate_changes(&self, changed: impl Fn(u64) -> bool) -> Result<(), String> {
         if self.tools.len() > 1000 {
             return Err("At most 1,000 library tools are supported".into());
         }
         let mut ids = BTreeSet::new();
-        let mut numbers = BTreeSet::new();
+        let check = self.entry_validator();
         for t in &self.tools {
             if t.id == 0 || t.id > 1_000_000_000 || !ids.insert(t.id) {
                 return Err("Library tool IDs must be unique and nonzero".into());
             }
+            if changed(t.id) {
+                check(t)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn entry_issues(&self) -> BTreeMap<u64, String> {
+        let check = self.entry_validator();
+        self.tools
+            .iter()
+            .filter_map(|t| check(t).err().map(|error| (t.id, error)))
+            .collect()
+    }
+
+    fn entry_validator(&self) -> impl Fn(&LibraryTool) -> Result<(), String> + '_ {
+        let mut numbers = BTreeMap::new();
+        for t in &self.tools {
+            for process in &t.uses {
+                *numbers
+                    .entry((process.label(), t.post.number))
+                    .or_insert(0usize) += 1;
+            }
+        }
+        move |t| {
             if t.name.trim().is_empty()
                 || [
                     &t.name,
@@ -960,7 +996,7 @@ impl ToolLibrary {
             if !(1..=9999).contains(&t.post.number)
                 || t.uses
                     .iter()
-                    .any(|process| !numbers.insert((format!("{process:?}"), t.post.number)))
+                    .any(|process| numbers.get(&(process.label(), t.post.number)) != Some(&1))
             {
                 return Err(
                     "Tool numbers must be unique per process and between 1 and 9999".into(),
@@ -1027,11 +1063,19 @@ impl ToolLibrary {
             {
                 return Err("Minimum thread pitch exceeds maximum".into());
             }
+            if t.kind == ToolKind::Probe
+                && (t.dimension("stylus_diameter") > t.dimension("stylus_length")
+                    || t.dimension("stylus_length") >= t.dimension("overall_length"))
+            {
+                return Err(
+                    "Stylus length must cover the ball and leave room for the probe body".into(),
+                );
+            }
             if t.shaft.iter().map(|s| s.height).sum::<f64>()
-                + if t.kind == ToolKind::Holder {
-                    0.0
-                } else {
-                    t.dimension("flute_length")
+                + match t.kind {
+                    ToolKind::Holder => 0.,
+                    ToolKind::Probe => t.dimension("stylus_length"),
+                    _ => t.dimension("flute_length"),
                 }
                 > t.dimension("overall_length")
             {
@@ -1088,11 +1132,15 @@ impl ToolLibrary {
             {
                 return Err("Bore diameter must be smaller than the body/wheel diameter".into());
             }
-            if t.kind == ToolKind::Holder
-                && (t.dimension("minimum_shank_diameter") > t.dimension("bore_diameter")
-                    || t.dimension("clamping_length") > t.dimension("overall_length"))
-            {
-                return Err("Invalid holder clamping range or clamping length".into());
+            if t.kind == ToolKind::Holder {
+                if t.dimension("minimum_shank_diameter") > t.dimension("bore_diameter") {
+                    return Err(
+                        "Minimum clamping diameter exceeds the clamping bore diameter".into(),
+                    );
+                }
+                if t.dimension("clamping_length") > t.dimension("overall_length") {
+                    return Err("Clamping length exceeds the holder overall length".into());
+                }
             }
             if t.shaft.len() > 64
                 || t.shaft.iter().any(|s| {
@@ -1205,8 +1253,8 @@ impl ToolLibrary {
                 }
             }
             t.preset(None)?;
+            Ok(())
         }
-        Ok(())
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate()?;
@@ -1285,7 +1333,8 @@ fn merge(target: &mut ToolLibrary, source: ToolLibrary) -> Result<(), String> {
                 .holder = Some(remap[&holder]);
         }
     }
-    candidate.validate()?;
+    let first_new_id = target.next_id();
+    candidate.validate_changes(|id| id >= first_new_id)?;
     *target = candidate;
     Ok(())
 }
@@ -1302,7 +1351,10 @@ pub fn import_into(
     let active = source
         .tools
         .iter()
-        .find(|t| t.uses.contains(&project.process) && t.kind != ToolKind::Holder)
+        .find(|t| {
+            t.uses.contains(&project.process)
+                && !matches!(t.kind, ToolKind::Holder | ToolKind::Probe)
+        })
         .map(|t| t.id);
     if replace {
         if !project.operations.is_empty() {
