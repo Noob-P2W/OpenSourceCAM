@@ -110,7 +110,7 @@ export function initShell(api){
    for(let el=input.parentElement;el;el=el.parentElement)if(el.matches('details'))el.open=true;
    const name=input.getAttribute('aria-label')||input.labels?.[0]?.textContent.trim()||'value';
    const message=input.closest('dialog').querySelector('.dialog-message');
-   const text=name+' — '+input.validationMessage;
+   const text='Enter a valid '+name+'. '+input.validationMessage;
    message.textContent=text;
    message.hidden=false;
    input.setAttribute('aria-invalid','true');
