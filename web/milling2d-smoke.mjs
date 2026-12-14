@@ -18,6 +18,13 @@ try{
  await ribbon(page,'2.5D milling','Contour');await page.getByRole('button',{name:'Use numeric edge chain',exact:true}).click();
  const boundary=page.getByLabel('Boundary chain',{exact:true});await boundary.fill('20 20 0\ninvalid');await page.locator('#save-operation').click();await page.locator('#operation-dialog .dialog-message').filter({hasText:'valid Boundary chain'}).waitFor();assert.equal(await page.locator('#operation-dialog').isVisible(),true);
  await boundary.fill('20 20 0\n45 20 0\n45 40 0\n20 40 0');await page.getByLabel('Closed chain',{exact:true}).check();await saveOperation(page);await ribbon(page,'Actions','Generate paths');await page.locator('#status').filter({hasText:'Paths generated'}).waitFor();assert.equal((await state(page)).operations.at(-1).settings.path.length,4);await page.locator('.op').last().click({button:'right'});await page.getByRole('menuitem',{name:'Delete operation',exact:true}).click();await idle(page);
+ // This fixture now has no operations or library entries. Bring the legacy
+ // setup cutter into the table explicitly before adding specialty tools.
+ await ribbon(page,'Libraries','Tool library');
+ assert.equal((await state(page)).tool_library.tools.length,0);
+ await page.getByRole('button',{name:'Create library tool from current tool',exact:true}).click();
+ await idle(page);
+ assert.equal((await state(page)).tool_library.tools[0].kind,'flat_end_mill');
  for(const [command,cycle,kind]of [['Bore finishing','thread','thread_mill'],['Contour engraving',null,'chamfer_mill'],['Chamfer milling',null,'chamfer_mill']]){
   await ribbon(page,'Libraries','Tool library');await page.locator('#library-new-tool').click();await page.getByLabel('Cutting tool type',{exact:true}).selectOption(kind);await page.locator('#create-library-tool').click();await closeDialogs(page);const tool=(await state(page)).tool_library.tools.at(-1);
   await ribbon(page,'2.5D milling',command);if(cycle){await page.getByLabel('Cycle',{exact:true}).selectOption(cycle);await idle(page);await page.getByLabel('Externally pre-cleared bore',{exact:true}).check()}
