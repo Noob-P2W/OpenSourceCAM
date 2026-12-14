@@ -54,9 +54,31 @@ export function initShell(api){
  function click(id){$(id).click()}
  function paintIcons(root=document){root.querySelectorAll('[data-icon]').forEach(node=>node.innerHTML=icon(node.dataset.icon,'illustration'));installStaticHelp(root)}
  function tab(group,name){document.querySelectorAll(`[data-tabs="${group}"] [data-tab]`).forEach(b=>{b.setAttribute('aria-selected',String(b.dataset.tab===name));b.tabIndex=b.dataset.tab===name?0:-1});document.querySelectorAll(`[data-tab-panel^="${group}:"]`).forEach(panel=>panel.hidden=panel.dataset.tabPanel!==`${group}:${name}`)}
- document.querySelectorAll('[data-tabs]').forEach(nav=>{nav.setAttribute('role','tablist');const buttons=[...nav.querySelectorAll('[data-tab]')];buttons.forEach((button,index)=>{button.setAttribute('role','tab');button.onclick=()=>tab(nav.dataset.tabs,button.dataset.tab);button.onkeydown=event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const next=buttons[(index+(event.key==='ArrowRight'?1:buttons.length-1))%buttons.length];next.click();next.focus()}}})});
+ function bindTabKeys(nav){
+  nav.setAttribute('role','tablist');
+  nav.onkeydown=event=>{
+   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+   const buttons=[...nav.querySelectorAll('[role=tab]:not(:disabled)')];
+   const index=buttons.indexOf(event.target);
+   if(index<0)return;
+   event.preventDefault();
+   const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:
+    (index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;
+   // Selecting a category rebuilds the ribbon. Focus the replacement tab.
+   buttons[next].click();
+   nav.querySelector('[aria-selected=true]')?.focus();
+  };
+ }
+ bindTabKeys($('ribbon-tabs'));
+ document.querySelectorAll('[data-tabs]').forEach(nav=>{
+  bindTabKeys(nav);
+  for(const button of nav.querySelectorAll('[data-tab]')){
+   button.setAttribute('role','tab');
+   button.onclick=()=>tab(nav.dataset.tabs,button.dataset.tab);
+  }
+ });
  function setBrowser(open){document.body.dataset.browser=String(open);$('browser-toggle').setAttribute('aria-expanded',String(open))}
- function open(id){api.cancelPicking?.();setBrowser(false);const dialog=$(id);dialog.querySelector('.dialog-message').hidden=true;if(!dialog.open)dialog.showModal();paintIcons(dialog)}
+ function open(id){api.cancelPicking?.();setBrowser(false);const dialog=$(id);dialog.querySelector('.dialog-message').hidden=true;for(const field of dialog.querySelectorAll('[aria-invalid=true]:not([data-dimension])'))field.removeAttribute('aria-invalid');if(!dialog.open)dialog.showModal();paintIcons(dialog)}
  function showFeatures(){setBrowser(true);$('feature-tree').open=true;$('feature-tree').scrollIntoView({block:'nearest'})}
  function close(id){if($(id)?.open)$(id).close()}
  function closeAll(){document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close())}
@@ -77,7 +99,31 @@ export function initShell(api){
  }
  function section(root,title){const box=document.createElement('section');box.className='form-section';const h=document.createElement('h3');h.textContent=title;box.append(h);const fields=document.createElement('div');fields.className='form-grid';box.append(fields);root.append(box);return fields}
  function triple(root,label,array,unit){const row=document.createElement('div');row.className='triple form-wide';for(let i=0;i<3;i++)localField(row,`${label} ${'XYZ'[i]}${unit?' · '+unit:''}`,array,i);root.append(row)}
- function valid(root){for(const input of root.querySelectorAll('input,select,textarea')){const disabled=input.disabled;input.disabled=false;const okay=input.checkValidity();input.disabled=disabled;input.setAttribute('aria-invalid',String(!okay));if(!okay)throw Error(`Enter a valid ${input.getAttribute('aria-label')||'value'}.`)}}
+ // Check the draft before task() temporarily disables controls and browser validation.
+ function submit(root,fn){
+  if(api.busy())return;
+  for(const input of root.querySelectorAll('input,select,textarea')){
+   if(root.id==='planning-dialog'&&input.closest('[hidden]'))continue;
+   if(input.checkValidity())continue;
+   const panel=input.closest('[data-tab-panel]');
+   if(panel)tab(...panel.dataset.tabPanel.split(':'));
+   for(let el=input.parentElement;el;el=el.parentElement)if(el.matches('details'))el.open=true;
+   const name=input.getAttribute('aria-label')||input.labels?.[0]?.textContent.trim()||'value';
+   const message=input.closest('dialog').querySelector('.dialog-message');
+   const text=name+' — '+input.validationMessage;
+   message.textContent=text;
+   message.hidden=false;
+   input.setAttribute('aria-invalid','true');
+   input.addEventListener('input',()=>{
+    input.removeAttribute('aria-invalid');
+    if(message.textContent===text)message.hidden=true;
+   },{once:true});
+   input.focus({preventScroll:true});
+   input.scrollIntoView({block:'center',inline:'nearest'});
+   return;
+  }
+  return api.task(fn);
+ }
  function names(){return api.catalog().processes}
  function processLabel(id){return names().find(p=>p.id===id)?.label||id}
  function postLabel(id){return api.catalog().posts?.find(p=>p.id===id)?.label||id}
@@ -94,7 +140,7 @@ export function initShell(api){
   const tabFocus=tabs.contains(document.activeElement)?document.activeElement.dataset.category:null;
   tabs.replaceChildren();
   for(const [id,label] of [['setup','Setup'],['2d','2.5D milling'],['3d','3D milling'],['drilling','Drilling'],['actions','Actions'],['libraries','Libraries'],['inspect','Inspect']]){
-   const b=document.createElement('button');b.textContent=label;b.dataset.category=id;b.setAttribute('role','tab');b.setAttribute('aria-selected',String(id===category));
+   const b=document.createElement('button');b.textContent=label;b.dataset.category=id;b.tabIndex=id===category?0:-1;b.setAttribute('role','tab');b.setAttribute('aria-selected',String(id===category));
    b.onclick=()=>{const changed=category!==id;category=id;setRibbonCollapsed(false);if(changed)$('ribbon-commands').scrollLeft=0;ribbon()};tabs.append(b);
   }
   tabs.scrollLeft=scroll;if(tabFocus)tabs.querySelector(`[data-category="${tabFocus}"]`)?.focus({preventScroll:true});
@@ -124,8 +170,9 @@ export function initShell(api){
  }
  function openSetup(which='stock'){buildStockForm();tab('setup',which);open('setup-dialog')}
  function buildStockForm(){const p=api.project();const allowances=api.presentation().setup_allowances||[0,0];$('stock-margin').value=api.presentation().setup_margin??5;$('fit-top').value=allowances[0];$('fit-backing').value=allowances[1];stockDraft={fitOriginal:[Number($('stock-margin').value),...allowances],definition:copy(api.presentation().stock_definition||{kind:'rectangular',size:[p.stock.width,p.stock.height,p.stock.thickness],rotation:[0,0,0]}),rotation:copy(p.part?.rotation||[0,0,0]),offset:copy(p.part?.offset||[0,0,0]),oldOffset:copy(p.part?.offset||[0,0,0]),clearance:p.clearance};const root=$('stock-form');root.replaceChildren();let fields=section(root,'Blank geometry');const kind=localField(fields,'Stock shape',stockDraft.definition,'kind','text',[['rectangular','Rectangular block'],['cylinder','Round stock / cylinder']]);const dimensions=()=>{const old=fields.querySelector('[data-dimensions]');old?.remove();const box=document.createElement('div');box.className='triple form-wide';box.dataset.dimensions='true';if(stockDraft.definition.kind==='cylinder'){localField(box,'Stock diameter · mm',stockDraft.definition.size,0);localField(box,'Stock length · mm',stockDraft.definition.size,2)}else for(const [i,label] of ['Stock X · mm','Stock Y · mm','Stock Z · mm'].entries())localField(box,label,stockDraft.definition.size,i);fields.append(box)};kind.onchange=()=>{stockDraft.definition.kind=kind.value;dimensions()};dimensions();triple(fields,'Stock rotation',stockDraft.definition.rotation,'°');fields=section(root,'Part orientation & placement');if(p.part){triple(fields,'Part rotation',stockDraft.rotation,'°');triple(fields,'Part offset',stockDraft.offset,'mm');const note=document.createElement('p');note.className='note form-wide';note.textContent='Orientation rotates around the model center. Changing the viewing angle does not change machining orientation.';fields.append(note)}else{const note=document.createElement('p');note.textContent='Import a workpiece to orient and fit it.';fields.append(note)}fields=section(root,'Machining clearance');localField(fields,'Clearance · mm',stockDraft,'clearance')}
- async function applyStock(fit){valid($('stock-form'));const requested=[Number($('stock-margin').value),Number($('fit-top').value),Number($('fit-backing').value)];fit=fit||requested.some((v,i)=>v!==stockDraft.fitOriginal[i]);const offset=stockDraft.offset.some((v,i)=>v!==stockDraft.oldOffset[i])?stockDraft.offset:null;await api.edit({kind:'configure_setup',definition:stockDraft.definition,rotation:stockDraft.rotation,offset,clearance:stockDraft.clearance,fit_margin:fit?Number($('stock-margin').value):null,fit_top:fit?Number($('fit-top').value):null,fit_backing:fit?Number($('fit-backing').value):null});buildStockForm();api.viewport.fit();api.status(fit?'Stock fitted using the selected shape and orientation.':'Setup updated. Rebuild model-linked operations after placement changes.')}
- $('apply-stock').onclick=()=>api.task(()=>applyStock(false));$('fit-stock').onclick=()=>api.task(()=>applyStock(true));$('center-part').onclick=()=>api.task(async()=>{await applyStock(false);await api.edit({kind:'center_part'});buildStockForm();api.viewport.fit()});
+ function submitStock(fn){return submit($('stock-form').closest('[data-tab-panel]'),fn)}
+ async function applyStock(fit){const requested=[Number($('stock-margin').value),Number($('fit-top').value),Number($('fit-backing').value)];fit=fit||requested.some((v,i)=>v!==stockDraft.fitOriginal[i]);const offset=stockDraft.offset.some((v,i)=>v!==stockDraft.oldOffset[i])?stockDraft.offset:null;await api.edit({kind:'configure_setup',definition:stockDraft.definition,rotation:stockDraft.rotation,offset,clearance:stockDraft.clearance,fit_margin:fit?Number($('stock-margin').value):null,fit_top:fit?Number($('fit-top').value):null,fit_backing:fit?Number($('fit-backing').value):null});buildStockForm();api.viewport.fit();api.status(fit?'Stock fitted using the selected shape and orientation.':'Setup updated. Rebuild model-linked operations after placement changes.')}
+ $('apply-stock').onclick=()=>submitStock(()=>applyStock(false));$('fit-stock').onclick=()=>submitStock(()=>applyStock(true));$('center-part').onclick=()=>submitStock(async()=>{await applyStock(false);await api.edit({kind:'center_part'});buildStockForm();api.viewport.fit()});
  function machineSummary(){const p=api.project(),root=$('active-machine-summary');root.replaceChildren();const box=document.createElement('div');box.className='machine-properties';const title=document.createElement('h3');title.textContent=p.machine?.name||'No machine selected';box.append(title);for(const text of [`Postprocessor: ${postLabel(p.post.processor)}`,`Travel limits: ${p.machine?.enforce_limits?'enforced':'not enforced'} · tool reach: ${p.machine?.check_tool_reach?'checked':'not checked'}`]){const line=document.createElement('p');line.textContent=text;box.append(line)}root.append(box);$('setup-tools-summary').textContent=p.tool_library.tools.find(t=>t.id===p.active_tool)?.name||p.tool.name}
  function operationDragHandle(root,row,index){
   const handle=document.createElement('button');handle.type='button';handle.className='operation-drag';
@@ -244,7 +291,7 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
   }
   updateInheritance();tab('operation','geometry');
  }
- $('save-operation').onclick=()=>api.task(async()=>{valid($('editor'));await api.edit({kind:'save_operation',index:operationDraft.index,expected:operationDraft.expected,operation:operationDraft.op});if(operationDraft.index===null)api.select(api.project().operations.length-1);close('operation-dialog');api.render();api.status('Operation saved. Generate to refresh paths.')});$('discard-operation').onclick=()=>close('operation-dialog');
+ $('save-operation').onclick=()=>submit($('editor'),async()=>{await api.edit({kind:'save_operation',index:operationDraft.index,expected:operationDraft.expected,operation:operationDraft.op});if(operationDraft.index===null)api.select(api.project().operations.length-1);close('operation-dialog');api.render();api.status('Operation saved. Generate to refresh paths.')});$('discard-operation').onclick=()=>close('operation-dialog');
  let inheritanceRequest=0;
  function updateInheritance(){const request=++inheritanceRequest,op=operationDraft?.op;if(!op)return;api.call('operation-defaults',{data:JSON.stringify(op)}).then(values=>{if(request!==inheritanceRequest||operationDraft?.op!==op)return;const vWidth=$('editor').querySelector('[data-v-width]');if(vWidth&&op.settings.chamfer_auto_depth){
    const depth=$('editor').querySelector('[data-field-key=depth]');
@@ -268,7 +315,7 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
  function openMachines(){machineTable();open('machine-library-dialog')}
  function editMachine(item){machineDraft=copy(item.record);machineEditId=item.source==='Device'?item.id:null;const root=$('machine-record-fields');root.replaceChildren();const panels={};for(const key of ['general','travel','cutting','controller']){const panel=document.createElement('section');panel.dataset.tabPanel=`machine-record:${key}`;panel.className='form-grid';panels[key]=panel;root.append(panel)}const m=machineDraft.profile.machine;localField(panels.general,'Definition name',machineDraft,'name','text');for(const key of ['manufacturer','model','controller','serial'])localField(panels.general,key[0].toUpperCase()+key.slice(1),m.configuration,key,'text');triple(panels.travel,'Axis minimum',m.axis_min,'mm');triple(panels.travel,'Axis maximum',m.axis_max,'mm');triple(panels.travel,'Work origin',m.work_origin,'mm');localField(panels.travel,'Enforce travel limits',m,'enforce_limits','checkbox');localField(panels.travel,'Check tool reach',m,'check_tool_reach','checkbox');for(const [key,label] of [['rapid_feed','Rapid feed · mm/min'],['max_feed','Maximum feed · mm/min'],['max_spindle_rpm','Maximum spindle · RPM']])localField(panels.cutting,label,m,key);triple(panels.cutting,'Axis feed limit',m.configuration.axis_feed,'mm/min');triple(panels.cutting,'Axis acceleration',m.configuration.axis_acceleration,'mm/s²');localField(panels.cutting,'Minimum spindle · RPM',m.configuration,'minimum_rpm','integer');localField(panels.cutting,'Allow reverse spindle',m.configuration,'reverse_spindle','checkbox');const processor=localField(panels.controller,'Postprocessor',machineDraft.post,'processor','text',api.catalog().posts.filter(p=>p.id!=='klipper'||machineDraft.profile.process==='printing_3d').map(p=>[p.id,p.label]));motionOutputField(localField,panels.controller,machineDraft.post,processor,api.catalog().posts);localField(panels.controller,'Work offset',machineDraft.post,'work_offset','text',['G54','G55','G56','G57','G58','G59'].map(v=>[v,v]));localField(panels.controller,'Coolant',machineDraft.post,'coolant','text',[['off','Off'],['flood','Flood']]);localField(panels.controller,'Use tool coolant',machineDraft.post,'use_tool_coolant','checkbox');localField(panels.controller,'Tool change mode',m.tool_changer,'mode','text',[['mounted_tool','Mounted tool'],['manual','Manual multi-tool changes'],['milling_atc','Milling ATC'],['turning_turret','Turning turret']]);localField(panels.controller,'Tool changer capacity',m.tool_changer,'capacity','integer');localField(panels.controller,'Controller-managed changer',m.tool_changer,'controller_managed','checkbox');const change=document.createElement('button');change.textContent='Set manual tool-change position';change.onclick=()=>{m.tool_changer.manual_position??=[0,0,20];change.remove();triple(panels.controller,'Manual change work position',m.tool_changer.manual_position,'mm')};panels.controller.append(change);if(m.tool_changer.manual_position){change.remove();triple(panels.controller,'Manual change work position',m.tool_changer.manual_position,'mm')}tab('machine-record','general');open('machine-editor-dialog')}
  $('machine-search').oninput=machineTable;$('new-machine').onclick=()=>api.task(async()=>{const r=await api.call('machine-record');r.name='New machine';editMachine({record:r,id:null})});$('save-active-machine').onclick=()=>api.task(async()=>{const record=await api.call('machine-record');customMachines.push({id:createId(),record});persistMachines();machineTable();api.status('Active machine saved in the device library')});
- $('save-machine-record').onclick=()=>api.task(async()=>{valid($('machine-record-fields'));machineDraft.profile.machine.name=machineDraft.name;const [record]=await api.call('machine-records',{data:JSON.stringify(machineDraft)});const item={id:machineEditId||createId(),record};if(machineEditId)customMachines=customMachines.map(m=>m.id===machineEditId?item:m);else customMachines.push(item);persistMachines();machineTable();close('machine-editor-dialog');api.status('Machine definition saved on this device')});$('export-machines').onclick=()=>api.download(JSON.stringify({format_version:1,machines:allMachines().map(m=>m.record)},null,2),'machines.cam-machines.json');
+ $('save-machine-record').onclick=()=>submit($('machine-record-fields'),async()=>{machineDraft.profile.machine.name=machineDraft.name;const [record]=await api.call('machine-records',{data:JSON.stringify(machineDraft)});const item={id:machineEditId||createId(),record};if(machineEditId)customMachines=customMachines.map(m=>m.id===machineEditId?item:m);else customMachines.push(item);persistMachines();machineTable();close('machine-editor-dialog');api.status('Machine definition saved on this device')});$('export-machines').onclick=()=>api.download(JSON.stringify({format_version:1,machines:allMachines().map(m=>m.record)},null,2),'machines.cam-machines.json');
  async function importMachine(file){if(file.size>8*1024*1024)throw Error('Machine library exceeds 8 MiB');const records=await api.call('machine-records',{data:await file.text()});for(const record of records)customMachines.push({id:createId(),record});persistMachines();machineTable();api.status(`${records.length} machine definition(s) imported into the device library`)}
  function openVise(model){
  viseId=model?.id??null;viseDraft=copy(model?.vise||{jaw_width:100,jaw_depth:12,grip:3,clearance:1,reserve_backing:true});const root=$('vise-fields');root.replaceChildren();
@@ -279,7 +326,7 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
  localField(fields,'Add backing stock if needed for grip + clearance',viseDraft,'reserve_backing','checkbox');
  const note=document.createElement('p');note.className='info-note form-wide';note.textContent='Backing allowance is extra material below the finished part. Seating depth is how much of the blank the jaws grip. Reserving backing can increase blank thickness; it does not move the finished model. Imported fixtures use their measured position and rotation in Workholding.';fields.append(note);
  open('vise-dialog')}
- $('add-example-vise').onclick=()=>openVise();$('place-vise').onclick=()=>api.task(async()=>{valid($('vise-fields'));await api.edit({kind:'place_example_vise',id:viseId,spec:viseDraft});close('vise-dialog');buildStockForm();api.viewport.fit('all');api.status('Stock seated in the example vise. Review measured workholding and collision checks before machining.')});$('import-fixture').onclick=()=>{$('import-role').value='vise';open('import-dialog')};
+ $('add-example-vise').onclick=()=>openVise();$('place-vise').onclick=()=>submit($('vise-fields'),async()=>{await api.edit({kind:'place_example_vise',id:viseId,spec:viseDraft});close('vise-dialog');buildStockForm();api.viewport.fit('all');api.status('Stock seated in the example vise. Review measured workholding and collision checks before machining.')});$('import-fixture').onclick=()=>{$('import-role').value='vise';open('import-dialog')};
  function lookAtSetting(target){
   closeAll();
   let root,match;
@@ -319,9 +366,9 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
  $('tree-stock').onclick=()=>openSetup('stock');$('tree-model').ondblclick=()=>api.project().part?openSetup('stock'):open('import-dialog');$('tree-machine').onclick=()=>open('active-machine-dialog');$('choose-machine').onclick=openMachines;$('choose-tools').onclick=()=>openTools();$('edit-machine').onclick=()=>open('active-machine-dialog');$('edit-selected').onclick=()=>openOperation();$('browser-toggle').onclick=()=>setBrowser(document.body.dataset.browser!=='true');$('browser-close').onclick=()=>setBrowser(false);$('fit-all').onclick=()=>api.viewport.fit('all');document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>api.viewport.setView(b.dataset.view==='home'?prefs.defaultView:b.dataset.view));$('brand-home').onclick=event=>{event.preventDefault();closeAll();api.home()};
  $('add').onclick=()=>{setBrowser(false);category='2d';setRibbonCollapsed(false);$('ribbon-commands').scrollLeft=0;ribbon();api.status('Choose an operation from the 2.5D, 3D or drilling ribbon.')};
  function navigate(pane){closeAll();if(pane==='import')open('import-dialog');else if(pane==='setup')openSetup('stock');else{closeAll();setBrowser(true)}}
- document.querySelector('[data-go-pane=operations]').onclick=()=>api.task(async()=>{await applyStock(false);navigate('operations')});
+ document.querySelector('[data-go-pane=operations]').onclick=()=>submitStock(async()=>{await applyStock(false);navigate('operations')});
  function afterImport(role){close('import-dialog');if(prefs.autoFrame)api.viewport.fit(role==='part'?undefined:{model:api.project().workspace.at(-1).id});if(role==='part')setBrowser(false)}
  function homeIcons(){document.querySelectorAll('.process-card').forEach(card=>{const span=document.createElement('span');span.className='process-image';span.innerHTML=icon(card.dataset.process,'illustration');card.prepend(span)})}
  applyPreferences();paintIcons();
- return {showFeatures,hideBrowser:()=>setBrowser(false),restoreLibraries,render,navigate,openOperation,newOperation,resumeOperation,openPlanning,openTools,openMachines,importMachine,afterImport,openVise,close,closeAll,homeIcons,applyPreferences,prefs:()=>prefs,openInspect,open,lookAtSetting};
+ return {submit,showFeatures,hideBrowser:()=>setBrowser(false),restoreLibraries,render,navigate,openOperation,newOperation,resumeOperation,openPlanning,openTools,openMachines,importMachine,afterImport,openVise,close,closeAll,homeIcons,applyPreferences,prefs:()=>prefs,openInspect,open,lookAtSetting};
 }

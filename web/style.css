@@ -35,7 +35,29 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 
 .playback-controls{flex-wrap:wrap}
 
-@media(max-width:700px){#tool-editor-dialog .tool-preview{position:sticky;top:-18px;z-index:3;background:var(--panel);padding:8px 0;margin-top:-18px;box-shadow:0 9px 10px var(--panel)}#tool-editor-dialog #tool-canvas{height:clamp(100px,22dvh,175px)}#tool-editor-dialog #tool-dimension-caption{margin:4px 0}#tool-editor-dialog #tool-preview-note{font-size:10px;line-height:1.3;margin:3px 0}}
+/* Keep the preview out of the fields' scroll area on narrow displays. */
+.tool-drawing .scene-axis-widget{display:none}
+.tool-drawing>svg{overflow:hidden}
+.work-dialog [aria-invalid=true]{border-color:var(--danger,#b42d2d)}
+@media(max-width:700px){
+ #tool-editor-dialog .tool-definition-layout{display:flex;flex-direction:column;gap:12px;overflow:hidden;padding:8px 16px}
+ #tool-editor-dialog .tool-preview{position:static;align-self:stretch;margin:0}
+ #tool-editor-dialog #library-editor{overflow:auto;min-height:0;padding:2px 4px}
+ #tool-editor-dialog #tool-canvas{height:clamp(100px,22dvh,175px)}
+ #tool-editor-dialog #tool-dimension-caption{margin:4px 0}
+ #tool-editor-dialog #tool-preview-note{font-size:10px;line-height:1.3;margin:3px 0}
+}
+@media(min-width:500px) and (max-height:520px){
+ #tool-editor-dialog .tool-definition-layout{display:grid;grid-template-columns:30% minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:12px;padding:8px 16px;overflow:hidden}
+ #tool-editor-dialog .tool-preview,#tool-editor-dialog #library-editor{min-height:0;max-height:100%;overflow:auto}
+ #tool-editor-dialog #tool-canvas{height:30dvh}
+ #tool-editor-dialog #tool-dimension-caption{margin:4px 0}
+ #tool-editor-dialog #tool-preview-note{font-size:10px;line-height:1.3}
+}
+@media(max-width:499px) and (max-height:480px){
+ #tool-editor-dialog .tool-definition-layout{display:block;overflow:auto}
+ #tool-editor-dialog #library-editor{overflow:visible}
+}
 
 .playback-controls .playback-speed{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;white-space:nowrap}
 
