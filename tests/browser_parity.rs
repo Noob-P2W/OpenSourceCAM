@@ -340,3 +340,111 @@ fn merging_a_library_preserves_a_legacy_parts_setup_cutter() {
     session.apply(Edit::Undo).unwrap();
     assert!(session.project().tool_library.tools.is_empty());
 }
+
+#[test]
+fn replacing_a_tool_rebinds_inherited_and_explicit_references_in_one_edit() {
+    use opensourcecam::tool_library::LibraryTool;
+    let mut p = Project::default();
+    p.ensure_tool_library();
+    let id = p.active_tool.unwrap();
+    p.operations[0].tool_id = None;
+    p.operations[0].preset_id = None;
+    p.operations[1].enabled = false;
+    let mut replacement = LibraryTool::new(23, 23, ToolKind::FlatEndMill);
+    replacement.default_preset = 9;
+    replacement.presets[0].id = 9;
+    p.tool_library.tools.push(replacement);
+    let mut unfinished = LibraryTool::new(24, 24, ToolKind::Holder);
+    unfinished.geometry.insert("bore_diameter".into(), 2.);
+    p.tool_library.tools.push(unfinished);
+    let mut session = Session::new(p.clone());
+    for replacement in [id, 24, 500] {
+        assert!(session
+            .apply(Edit::ReplaceAndRemoveTool { id, replacement })
+            .is_err());
+        assert_eq!(session.project(), &p);
+    }
+    session
+        .apply(Edit::ReplaceAndRemoveTool {
+            id,
+            replacement: 23,
+        })
+        .unwrap();
+    let after = session.project().clone();
+    assert_eq!(after.active_tool, Some(23));
+    assert_eq!(after.active_preset, Some(9));
+    assert_eq!(after.operations[0].tool_id, None);
+    assert_eq!(after.operations[0].preset_id, None);
+    assert_eq!(after.operations[1].tool_id, Some(23));
+    assert_eq!(after.operations[1].preset_id, Some(9));
+    assert!(after.tool_library.get(id).is_err());
+    assert!(after.tool_library.validate().is_err());
+    session.apply(Edit::Undo).unwrap();
+    assert_eq!(session.project(), &p);
+    session.apply(Edit::Redo).unwrap();
+    assert_eq!(session.project(), &after);
+}
+
+#[test]
+fn holder_replacement_checks_every_shank_before_committing() {
+    use opensourcecam::tool_library::LibraryTool;
+    let mut p = Project::default();
+    p.ensure_tool_library();
+    let mut second = LibraryTool::new(2, 2, ToolKind::FlatEndMill);
+    second.geometry.insert("shaft_diameter".into(), 8.);
+    p.tool_library.tools.push(second);
+    for t in &mut p.tool_library.tools {
+        t.holder = Some(3);
+    }
+    for id in 3..=5 {
+        let mut holder = LibraryTool::new(id, id as u32, ToolKind::Holder);
+        holder
+            .geometry
+            .insert("bore_diameter".into(), if id == 4 { 6. } else { 10. });
+        p.tool_library.tools.push(holder);
+    }
+    let mut session = Session::new(p.clone());
+    assert!(session
+        .apply(Edit::ReplaceAndRemoveTool {
+            id: 3,
+            replacement: 4
+        })
+        .unwrap_err()
+        .contains("clamping range"));
+    assert_eq!(session.project(), &p);
+    session
+        .apply(Edit::ReplaceAndRemoveTool {
+            id: 3,
+            replacement: 5,
+        })
+        .unwrap();
+    for t in &session.project().tool_library.tools[..2] {
+        assert_eq!(t.holder, Some(5));
+    }
+    assert_eq!(session.project().operations, p.operations);
+    session.apply(Edit::Undo).unwrap();
+    assert_eq!(session.project(), &p);
+}
+
+#[test]
+fn incompatible_preset_on_disabled_operation_preserves_assignments_and_history() {
+    let mut p = Project::default();
+    p.ensure_tool_library();
+    let id = p.active_tool.unwrap();
+    p.operations[1].enabled = false;
+    let mut replacement = p.tool_library.get(id).unwrap().clone();
+    replacement.id = 42;
+    replacement.post.number = 42;
+    replacement.presets[0].strategies = vec![p.operations[0].strategy];
+    p.tool_library.tools.push(replacement);
+    let mut session = Session::new(p.clone());
+    let error = session
+        .apply(Edit::ReplaceAndRemoveTool {
+            id,
+            replacement: 42,
+        })
+        .unwrap_err();
+    assert!(error.contains(&p.operations[1].name), "{error}");
+    assert_eq!(session.project(), &p);
+    assert!(!session.view().can_undo);
+}

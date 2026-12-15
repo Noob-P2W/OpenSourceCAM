@@ -12,8 +12,18 @@ There are no accounts, cloud catalogues or network requests.
 
 Use New to choose a type, Edit to change a selected definition, or Duplicate to
 create an independent copy. Save commits a validated draft; Cancel discards it.
-Tools used by operations, the active tool, and holders linked by another tool
-cannot be deleted. Library selection alone never rewrites an existing operation.
+In the browser, choose **Delete** on a tool assigned to operations or a holder
+attached to tools to review the affected entries. Choose a valid replacement
+of the same type and **Replace and delete**. Finish an open operation draft first.
+If no replacement is listed, create or repair one in the project library.
+
+The replacement tool's default preset applies to the affected operations, including
+disabled ones. Setup inheritance and explicit operation overrides are preserved.
+Replacing a holder updates all attached tools and checks their clamping ranges.
+An incompatible replacement leaves the project unchanged. One Undo reverses the
+entire change before reload. Review offsets and regenerate paths before export.
+This affects the project only. Save the device library separately to update it.
+
 Select a tool and preset for new operations, or use **Select from tool library**
 inside an existing operation to change that operation's assignment explicitly.
 

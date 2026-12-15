@@ -104,6 +104,10 @@ pub enum Edit {
     DuplicateTool {
         id: u64,
     },
+    ReplaceAndRemoveTool {
+        id: u64,
+        replacement: u64,
+    },
     RemoveTool {
         id: u64,
     },
@@ -176,6 +180,7 @@ pub struct View<'a> {
     pub can_undo: bool,
     pub can_redo: bool,
 }
+const MAX_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 struct Snapshot {
     project: Project,
     metadata: usize,
@@ -191,7 +196,7 @@ impl Snapshot {
             &project.post,
             &project.stock,
         ))
-        .map_or(8 * 1024 * 1024, |data| data.len() * 2)
+        .map_or(MAX_HISTORY_BYTES, |data| data.len() * 2)
             + project.workspace.len() * 4096;
         Self { project, metadata }
     }
@@ -214,6 +219,82 @@ pub struct Session {
     undo: VecDeque<Snapshot>,
     redo: VecDeque<Snapshot>,
 }
+// The session commits this candidate only after every affected assignment passes.
+fn replace_and_remove_tool(project: &mut Project, id: u64, replacement: u64) -> Result<(), String> {
+    use crate::tool_library::ToolKind;
+    project.tool_library.validate_changes(|_| false)?;
+    let old = project.tool_library.get(id)?;
+    let new = project.tool_library.get(replacement)?;
+    if id == replacement || old.kind != new.kind {
+        return Err("Choose a different entry of the same tool type".into());
+    }
+    let holder = old.kind == ToolKind::Holder;
+    let preset = new.default_preset;
+    let mut changed = std::collections::BTreeSet::from([replacement]);
+    changed.extend(new.holder);
+    let mut affected = Vec::new();
+    let mut referenced = false;
+    if holder {
+        for t in &mut project.tool_library.tools {
+            if t.id != id && t.holder == Some(id) {
+                t.holder = Some(replacement);
+                changed.insert(t.id);
+                referenced = true;
+            }
+        }
+    } else {
+        for (index, op) in project.operations.iter_mut().enumerate() {
+            if op.tool_id.or(project.active_tool) == Some(id) {
+                affected.push(index);
+                // Inherited references must stay inherited. Preset IDs are local
+                // to one tool and cannot be carried across to the next tool.
+                if op.tool_id.is_some() {
+                    op.tool_id = Some(replacement);
+                }
+                op.preset_id = op.preset_id.map(|_| preset);
+                referenced = true;
+            }
+        }
+        if project.active_tool == Some(id) {
+            project.active_tool = Some(replacement);
+            project.active_preset = Some(preset);
+            referenced = true;
+        }
+    }
+    if !referenced {
+        return Err("Assignments changed. Reopen the library and try again".into());
+    }
+    project.tool_library.tools.retain(|t| t.id != id);
+    project
+        .tool_library
+        .validate_changes(|key| changed.contains(&key))?;
+    for index in affected {
+        let op = &project.operations[index];
+        project
+            .operation_tool(op)
+            .map_err(|e| format!("{}: {e}", op.name))?;
+    }
+    // Include all operations and assemblies, but unrelated unfinished library
+    // entries must not prevent a repair. Full export still checks every entry.
+    if !project.operations.is_empty() || project.active_tool.is_some() {
+        let mut setup = project.clone();
+        let mut used: std::collections::BTreeSet<_> = project
+            .operations
+            .iter()
+            .filter_map(|op| op.tool_id)
+            .collect();
+        used.extend(project.active_tool);
+        for t in &project.tool_library.tools {
+            if used.contains(&t.id) {
+                used.extend(t.holder);
+            }
+        }
+        setup.tool_library.tools.retain(|t| used.contains(&t.id));
+        crate::cam::validate_setup(&setup)?;
+    }
+    Ok(())
+}
+
 impl Session {
     pub fn new(project: Project) -> Self {
         Self {
@@ -265,7 +346,7 @@ impl Session {
             .sum()
     }
     fn trim(&mut self) {
-        while self.undo.len() + self.redo.len() > 30 || self.retained_bytes() > 8 * 1024 * 1024 {
+        while self.undo.len() + self.redo.len() > 30 || self.retained_bytes() > MAX_HISTORY_BYTES {
             if self.undo.pop_front().is_none() {
                 self.redo.pop_front();
             }
@@ -290,6 +371,7 @@ impl Session {
             self.trim();
             return Ok(());
         }
+        let needs_undo = matches!(edit, Edit::ReplaceAndRemoveTool { .. });
         let mut candidate = self.project.clone();
         match edit {
             Edit::Replace { project } => candidate = *project,
@@ -369,6 +451,9 @@ impl Session {
                     candidate.active_tool = Some(id);
                     candidate.active_preset = Some(preset);
                 }
+            }
+            Edit::ReplaceAndRemoveTool { id, replacement } => {
+                replace_and_remove_tool(&mut candidate, id, replacement)?;
             }
             Edit::RemoveTool { id } => {
                 candidate.tool_library.get(id)?;
@@ -737,7 +822,15 @@ impl Session {
         }
         if candidate != before {
             serde_json::to_writer(&mut SizeLimit(0), &candidate).map_err(|e| e.to_string())?;
-            self.undo.push_back(Snapshot::new(before));
+            let snapshot = Snapshot::new(before);
+            // Replacement shares every mesh with its undo snapshot.
+            if needs_undo && snapshot.metadata > MAX_HISTORY_BYTES {
+                return Err(
+                    "Not enough undo history for replacement. Reduce the project library first."
+                        .into(),
+                );
+            }
+            self.undo.push_back(snapshot);
             self.redo.clear();
             self.project = candidate;
             self.trim()
