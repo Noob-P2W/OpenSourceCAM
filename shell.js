@@ -392,15 +392,53 @@ localField(root,'Operation name',op,'name','text');localField(root,'Enabled',op,
    api.status(`Duplicated as T${copy.post.number} · ${copy.name}`);
   });
  }
- function removeTool(tool){
+ function removeTool(selected){
   return api.task(async()=>{
-   if(choosingForOperation()&&(operationDraft.op.tool_id??api.project().active_tool)===tool.id)
-    throw Error('This operation draft uses the tool. Choose another tool first.');
-   if(!await confirmAction({title:`Delete T${tool.post.number} · ${tool.name}?`,message:'Remove this entry from the project library? You can undo the deletion.',accept:'Delete',destructive:true}))return;
-   await api.edit({kind:'remove_tool',id:tool.id});
+   const p=api.project(),tool=tools().find(t=>t.id===selected.id);
+   if(!tool)throw Error('This tool no longer exists.');
+   const name=t=>`T${t.post.number} · ${t.name}`;
+   const operations=p.operations.filter(op=>(op.tool_id??p.active_tool)===tool.id);
+   const attached=tools().filter(t=>t.id!==tool.id&&t.holder===tool.id);
+   const active=p.active_tool===tool.id;
+   const assigned=operations.length||attached.length;
+   const holder=tool.kind==='holder';
+   const details=active?['Setup default']:[];
+   for(const op of operations){
+    const preset=tool.presets.find(item=>item.id===(op.preset_id??tool.default_preset));
+    details.push(`${op.name}${op.enabled?'':' (disabled)'} · ${preset?.name||'Missing preset'}`);
+   }
+   for(const t of attached)details.push(name(t));
+   if(choosingForOperation()&&(assigned||(operationDraft.op.tool_id??p.active_tool)===tool.id))
+    throw Error('Finish or cancel the operation draft before replacing an assigned tool.');
+   if(assigned){
+    const options=tools().filter(t=>t.kind===tool.kind&&t.id!==tool.id&&!toolIssue(t)
+      &&(holder||t.uses.includes(p.process))).map(t=>{
+     const preset=t.presets.find(item=>item.id===t.default_preset);
+     const diameter=holder?t.geometry.bore_diameter:t.geometry.diameter;
+     return [t.id,`${name(t)}${diameter!=null?' · Ø'+diameter+' mm':''}${holder?'':' · '+preset.name}`];
+    });
+    if(!options.length){
+     const reason=attached.length?`Holder used by ${name(attached[0])}.`:`Tool assigned to operation “${operations[0].name}”.`;
+     throw Error(reason+' Create or repair another entry of the same type, then choose Delete again.');
+    }
+    const replacement=await confirmAction({
+     title:`Replace and delete ${name(tool)}?`,
+     message:holder?'Update these tools and remove the old holder. Clamping ranges will be checked before saving.':
+      'Update the assignments below and remove the old tool. All affected operations will use the replacement’s default preset. Operation overrides stay in place.',
+     details,choice:{label:holder?'Replacement holder':'Replacement tool',options},
+     accept:'Replace and delete',destructive:true
+    });
+    if(!replacement)return;
+    await api.edit({kind:'replace_and_remove_tool',id:tool.id,replacement:Number(replacement)});
+   }else{
+    if(!await confirmAction({title:`Delete ${name(tool)}?`,message:active?'Remove the setup default from the project library?':'Remove this entry from the project library?',accept:'Delete',destructive:true}))return;
+    await api.edit({kind:'remove_tool',id:tool.id});
+   }
    close('tool-editor-dialog');
-   $('tool-library-dialog').querySelector('.dialog-message').hidden=true;
-   api.status(`Deleted T${tool.post.number} · ${tool.name}`);
+   clearLibraryMessage();
+   const message=assigned?'Assignments updated. Review the setup and regenerate paths.':`Deleted ${name(tool)}`;
+   if($('tool-library-dialog').open)libraryNotice(message);
+   api.status(message);
   });
  }
  function useTool(selected){
