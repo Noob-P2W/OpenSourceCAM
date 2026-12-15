@@ -24,6 +24,11 @@ body[data-screen=home] #workspace,body[data-screen=workbench] #home{display:none
 .confirm-dialog{width:min(480px,calc(100vw - 32px));height:auto;max-height:85dvh;inset:auto;margin:auto;border:1px solid var(--line);border-radius:10px}
 .confirm-dialog .dialog-body p{color:var(--text);font-size:14px;line-height:1.6}
 .confirm-dialog .dialog-footer button{min-width:110px}
+.confirm-dialog :is(h2,li,p){overflow-wrap:anywhere}
+#app-confirm h2{max-height:18dvh;overflow:auto}
+.confirm-dialog .dialog-body ul{max-height:24dvh;overflow:auto;padding-left:1.5em}
+.confirm-dialog .dialog-body select{width:100%;min-width:0}
+#app-confirm .dialog-footer{flex-wrap:wrap}
 .danger-action{color:var(--panel);background:var(--danger);border-color:var(--danger);font-weight:600}
 body[data-theme=dark] .danger-action{color:#241717}
 .danger-action:hover{color:var(--text);border-color:var(--danger)}
